@@ -6,11 +6,17 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseCliArgs, splitTableRow, stripFencedCodeBlocks, validatePlanContent } from "./validate_plan.mjs";
+import {
+  extractL3BannedTokens,
+  parseCliArgs,
+  splitTableRow,
+  stripFencedCodeBlocks,
+  validatePlanContent,
+} from "./validate_plan.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const VALIDATOR_PATH = join(__dirname, "validate_plan.mjs");
@@ -582,5 +588,147 @@ const rFakeYamlBullet = validatePlanContent(
 );
 assert.equal(rFakeYamlBullet.ok, false, "R7-6 top-level bullet after scalar Key: Value MUST NOT strip high-risk Lite prose");
 
+// 26. v1.4.0 Deep L1 provenance hard gate (YYYY-MM-DD date + explicit source/probe pointer)
+const rDeepNoDateL1 = validatePlanContent(
+  makeValidPlan({
+    ledger: `| **L1** | Production APM logs confirmed checkout p99 at 1,420ms with retries timing out. |
+| **L2** | External checkout benchmark shows latency correlates with abandonment (correlation != causation). |
+| **L3** | Falsified: \`LegacyTaxCache24h\` violates nexus rules -> permanently skipped. |
+| **L4** | Async pre-warm hypothesized to cut p99 < 400ms; pending Day-14 control-group check. |`,
+  }),
+  "deep"
+);
+assert.equal(rDeepNoDateL1.ok, false, "v1.4.0 Deep L1 without YYYY-MM-DD date MUST FAIL");
+assert.ok(rDeepNoDateL1.errors.some((e) => e.includes("DEEP_L1_MISSING_DATE")));
+
+const rDeepNoSourceL1 = validatePlanContent(
+  makeValidPlan({
+    ledger: `| **L1** | On 2026-11-29 we believed checkout felt sluggish during busy evening hours. |
+| **L2** | External benchmark (2025) shows slow checkouts hurt conversion (correlation != causation). |
+| **L3** | Falsified: \`LegacyTaxCache24h\` violates nexus rules -> permanently skipped. |
+| **L4** | Async pre-warm hypothesized to cut p99 < 400ms; pending Day-14 control-group check. |`,
+  }),
+  "deep"
+);
+assert.equal(rDeepNoSourceL1.ok, false, "v1.4.0 Deep L1 without explicit source/probe pointer MUST FAIL");
+assert.ok(rDeepNoSourceL1.errors.some((e) => e.includes("DEEP_L1_MISSING_SOURCE")));
+
+// 27. v1.4.0 .verified-planning.json project config (deepTriggerKeywords + forbiddenTerms)
+const customCfg = {
+  deepTriggerKeywords: ["custom-vault-cutover"],
+  forbiddenTerms: ["LegacySyncV1"],
+  l3SweepExclude: ["docs/excluded-notes"],
+};
+const rCfgLite = validatePlanContent(
+  `# Weekly Plan\nPrepare custom-vault-cutover steps for this sprint:\n| ID | Action | Owner | Acceptance Criteria |\n| :--- | :--- | :--- | :--- |\n| T1 | Prep config | Agent | Export valid config.json with 0 errors |\n| T2 | Review diff | Owner | Sign-off comment posted |`,
+  "lite",
+  { config: customCfg }
+);
+assert.equal(rCfgLite.ok, false, "v1.4.0 custom deepTriggerKeywords must trigger BAREBACK_DOWNGRADE on unbannered Lite");
+assert.ok(rCfgLite.errors.some((e) => e.includes("BAREBACK_DOWNGRADE")));
+
+const rCfgForbiddenActive = validatePlanContent(
+  makeValidPlan({
+    tasks: `| ID | Action | Owner | Acceptance Criteria | Stop Rule |\n| :--- | :--- | :--- | :--- | :--- |\n| P0-1 | Wire LegacySyncV1 into checkout worker | Agent | \`npm test\` passes 100% | Rollback on 5xx > 0.2% |`,
+    padding: 6,
+  }),
+  "standard",
+  { config: customCfg }
+);
+assert.equal(rCfgForbiddenActive.ok, false, "v1.4.0 active forbiddenTerms must fail FORBIDDEN_TERM_VIOLATION");
+assert.ok(rCfgForbiddenActive.errors.some((e) => e.includes("FORBIDDEN_TERM_VIOLATION")));
+
+const rCfgForbiddenOnlyInL3 = validatePlanContent(
+  makeValidPlan({
+    ledger: `| **L1** | 2026-11-29 APM logs confirmed p99 at 1,420ms. |
+| **L2** | Baymard 2025 benchmark shows correlation != causation. |
+| **L3** | Falsified: \`LegacySyncV1\` deprecated on 2026-11-20 -> permanently skipped; replaced by \`WebhookV2\`. |
+| **L4** | WebhookV2 hypothesized to cut p99 < 400ms; pending Day-14 control-group verification. |`,
+    padding: 6,
+  }),
+  "standard",
+  { config: customCfg }
+);
+assert.equal(rCfgForbiddenOnlyInL3.ok, true, `v1.4.0 forbiddenTerm logged only in L3 skip must PASS, got: ${JSON.stringify(rCfgForbiddenOnlyInL3.errors)}`);
+
+// 28 & 29. v1.4.0 --workspace audit (broken link, unsuperseded legacy plan, deferred tracker sync) + --sweep-l3 residual scan
+const extracted = extractL3BannedTokens([
+  "Originally planned `OldBannedAPI` -> Confirmed 403 on 2026-11-30 -> Changed to `NewSafeAPI`.",
+  "`DeprecatedSchema` banned on 3PL; use `Organization` instead.",
+]);
+assert.ok(extracted.includes("OldBannedAPI") && extracted.includes("DeprecatedSchema"), `Expected banned tokens, got: ${JSON.stringify(extracted)}`);
+assert.ok(!extracted.includes("NewSafeAPI") && !extracted.includes("Organization"), `Replacement tokens must NOT be treated as banned: ${JSON.stringify(extracted)}`);
+
+const wsDir = mkdtempSync(join(tmpdir(), "vp-ws-audit-"));
+try {
+  mkdirSync(join(wsDir, "docs", "excluded-notes"), { recursive: true });
+  writeFileSync(join(wsDir, ".verified-planning.json"), JSON.stringify(customCfg), "utf8");
+  writeFileSync(join(wsDir, "docs", "existing-ref.md"), "# Supporting Reference\nAll clear.\n", "utf8");
+  writeFileSync(join(wsDir, "docs", "legacy-roadmap-2025.md"), "# Old 2025 Roadmap\nStill active without superseded banner.\n", "utf8");
+  writeFileSync(join(wsDir, "docs", "active-runbook.md"), "# Ops Runbook\n1. Deploy `OldBannedAPI` to worker pool.\n", "utf8");
+  writeFileSync(join(wsDir, "docs", "excluded-notes", "history.md"), "Old notes mentioning OldBannedAPI\n", "utf8");
+
+  const wsPlanPath = join(wsDir, "docs", "master-plan-2026.md");
+  const wsPlanWithBrokenLink =
+    `> **Tracker Sync**: deferred (2026-11-30, board: ENG-1 — pending: P0-1)\n\n` +
+    makeValidPlan({
+      ledger: `| **L1** | 2026-11-29 APM logs confirmed p99 at 1,420ms; see [existing-ref](./existing-ref.md) and [missing](./does-not-exist.md). |
+| **L2** | Baymard 2025 benchmark correlation != causation. |
+| **L3** | Originally planned \`OldBannedAPI\` -> Confirmed HTTP 403 on 2026-11-29 -> Changed to \`NewSafeAPI\`. |
+| **L4** | NewSafeAPI hypothesized to cut p99 < 400ms; pending Day-14 control-group check. |`,
+    });
+  writeFileSync(wsPlanPath, wsPlanWithBrokenLink, "utf8");
+
+  const cliWsFail = runCli(["--tier", "deep", "--workspace", wsDir, "--strict-workspace", "--sweep-l3", wsPlanPath]);
+  assert.equal(cliWsFail.status, 1, "v1.4.0 --workspace --strict-workspace --sweep-l3 must catch broken link, unsuperseded doc & L3 residual");
+  const wsJson = JSON.parse(cliWsFail.stdout);
+  assert.ok(wsJson.errors.some((e) => e.includes("BROKEN_LOCAL_LINK")), `Expected BROKEN_LOCAL_LINK, got: ${JSON.stringify(wsJson.errors)}`);
+  assert.ok(wsJson.errors.some((e) => e.includes("UNSUPERSEDED_LEGACY_PLAN")), `Expected UNSUPERSEDED_LEGACY_PLAN, got: ${JSON.stringify(wsJson.errors)}`);
+  assert.ok(wsJson.errors.some((e) => e.includes("L3_SWEEP_RESIDUAL") && e.includes("active-runbook.md")), `Expected L3_SWEEP_RESIDUAL on active-runbook.md, got: ${JSON.stringify(wsJson.errors)}`);
+  assert.ok(!wsJson.errors.some((e) => e.includes("excluded-notes")), "l3SweepExclude directory must be skipped");
+  assert.ok(wsJson.warnings.some((w) => w.includes("DEFERRED_TRACKER_SYNC")), `Expected DEFERRED_TRACKER_SYNC warning, got: ${JSON.stringify(wsJson.warnings)}`);
+
+  // Fix broken link, mark legacy roadmap Superseded (after YAML frontmatter!), and clean active-runbook.md
+  writeFileSync(wsPlanPath, wsPlanWithBrokenLink.replace(" and [missing](./does-not-exist.md)", ""), "utf8");
+  writeFileSync(
+    join(wsDir, "docs", "legacy-roadmap-2025.md"),
+    "---\ntitle: Legacy Roadmap\n---\n> **Status: Superseded** by [master-plan-2026.md](./master-plan-2026.md) on 2026-11-30.\n\nOld text mentioning OldBannedAPI\n",
+    "utf8"
+  );
+  writeFileSync(join(wsDir, "docs", "active-runbook.md"), "# Ops Runbook\n1. Deploy `NewSafeAPI` to worker pool (never use OldBannedAPI).\n", "utf8");
+
+  const cliWsPass = runCli(["--tier", "deep", "--workspace", wsDir, "--strict-workspace", "--sweep-l3", wsPlanPath]);
+  assert.equal(cliWsPass.status, 0, `v1.4.0 cleaned workspace must PASS, got: ${cliWsPass.stdout}`);
+
+  // 30. v1.4.0 --check-trace audit trail verification
+  const goodTrace = join(wsDir, "trace-good.jsonl");
+  writeFileSync(
+    goodTrace,
+    [
+      JSON.stringify({ ts: "2026-11-30T10:00:00Z", stage: "stage1", actor: "coordinator", action: "negative_search", verdict: "confirmed_l1" }),
+      JSON.stringify({ ts: "2026-11-30T10:05:00Z", stage: "stage3", actor: "fact_policy_hunter", action: "challenge_F1", verdict: "overturn_to_l3" }),
+      JSON.stringify({ ts: "2026-11-30T10:10:00Z", stage: "gate2", actor: "human", action: "approve_skeleton", verdict: "approved" }),
+    ].join("\n") + "\n",
+    "utf8"
+  );
+  const cliTraceOk = runCli(["--tier", "deep", "--check-trace", goodTrace, wsPlanPath]);
+  assert.equal(cliTraceOk.status, 0, `v1.4.0 valid Deep trace must PASS, got: ${cliTraceOk.stdout}`);
+
+  const badTrace = join(wsDir, "trace-bad.jsonl");
+  writeFileSync(
+    badTrace,
+    JSON.stringify({ ts: "2026-11-30T10:00:00Z", stage: "stage0", actor: "coordinator", action: "probe", verdict: "ok" }) + "\n",
+    "utf8"
+  );
+  const cliTraceFail = runCli(["--tier", "deep", "--check-trace", badTrace, wsPlanPath]);
+  assert.equal(cliTraceFail.status, 1, "v1.4.0 Deep trace missing stage1 negative search, stage3 critic & gate2 MUST FAIL");
+  const trJson = JSON.parse(cliTraceFail.stdout);
+  assert.ok(trJson.errors.some((e) => e.includes("TRACE_MISSING_STAGE1_DISCONFIRMATION")));
+  assert.ok(trJson.errors.some((e) => e.includes("TRACE_MISSING_STAGE3_CRITIC")));
+  assert.ok(trJson.errors.some((e) => e.includes("TRACE_MISSING_GATE2_APPROVAL")));
+} finally {
+  rmSync(wsDir, { recursive: true, force: true });
+}
+
 rmSync(tmpFixtureDir, { recursive: true, force: true });
-console.log("ALL 25 validate_plan.mjs regression suites (100% self-contained & CI-portable, covering R2..R7) PASSED.");
+console.log("ALL 30 validate_plan.mjs regression suites (100% self-contained & CI-portable, covering R2..R7 + v1.4.0) PASSED.");

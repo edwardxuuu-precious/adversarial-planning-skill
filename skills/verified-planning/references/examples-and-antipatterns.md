@@ -80,7 +80,7 @@ Consult this file whenever calibrating trigger boundaries, tier escalations, L1�
 - **✅ 正确示范（Level 2 外科手术式重开 + 4 行 Delta）**：
   > 1. 冻结实体档案分支，无关主线继续；确认 3PL 仓为 `L1` 硬事实，定性 **Level 2**；
   > 2. 写入主框架 **`L3`**（永久跳过 GBP/Bing Places/ABC，全站禁 `LocalBusiness`）；
-  > 3. 全局 grep `GBP` / `LocalBusiness`，同步清理 4 处（主框架 + 跑 `validate_plan.mjs` + 动作包 + `GEMINI.md` + `想法画布` 或记 `canvas_sync: deferred`）；
+  > 3. 全局 grep `GBP` / `LocalBusiness`（并运行 `validate_plan.mjs --workspace . --sweep-l3` 校验零残留），同步清理 4 处（主框架 + 行动包 + 已有 `GEMINI.md`/`AGENTS.md` + 外部看板/画布或记 `Tracker Sync: deferred`）；
   > 4. 仅汇报 **4 行 Delta 变更单**。
 
 ### Pair 7 · Hard Stop vs Hybrid `"先出规划并立刻执行 Phase 0"`
@@ -92,7 +92,7 @@ Consult this file whenever calibrating trigger boundaries, tier escalations, L1�
 
 ### Pair 8 · Forced-Lite on High-Risk Topic（强行降档快轨 vs 裸奔污染真源）
 - **❌ 错误示范（默许裸降档，甚至覆盖正式 SSOT 和画布）**：
-  > 用户说“帮我做一个跨境健康补剂 Q2 增长总框架，今天只有 5 分钟，先走 Lite”。Agent 既没贴封条，又直接覆盖了正式 `docs/master-plan.md` 还同步进了 `想法画布`。
+  > 用户说“帮我做一个跨境健康补剂 Q2 增长总框架，今天只有 5 分钟，先走 Lite”。Agent 既没贴封条，又直接覆盖了正式 `docs/master-plan.md` 还同步进了外部看板/画布。
 - **✅ 正确示范（Guardrail 4 快轨：顶部封条 + 仅聊不落真源）**：
   > 立刻启用 Forced-Lite 快轨：首行（任何 YAML frontmatter 之后、H2/表格之前）硬贴 `> **DRAFT / UNVERIFIED**: skipped policy disconfirmation & adversarial red-team; brainstorming only, do not execute live.`；豁免 Stage 1 检索、Stage 3 红队与 Gate 2，**默认仅在聊天输出**（严禁覆盖正式 SSOT、严禁标旧计划 `Superseded`、严禁改 `GEMINI.md` 或同步画布）；文末明确提示上线前须升级 `Deep` 排雷。
 

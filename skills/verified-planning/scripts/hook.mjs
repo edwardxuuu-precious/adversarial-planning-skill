@@ -1,16 +1,22 @@
 #!/usr/bin/env node
 /**
- * Dual-runtime PreInvocation (Antigravity) / UserPromptSubmit (Codex) hook for verified-planning.
+ * Three-runtime auto-trigger hook for verified-planning (v1.4.0):
+ *  - Google Antigravity (`PreInvocation`)
+ *  - OpenAI Codex (`UserPromptSubmit`)
+ *  - Claude Code (`UserPromptSubmit`)
+ *
+ * Design guarantees:
  * - Zero external dependencies, <30ms execution, fails open ({}).
  * - Supports large payloads (up to 4MB stdin) via O(N) byte accounting + bounded classification window.
+ * - Optional repo-level `.verified-planning.json` support (boosts project `deepTriggerKeywords` & hints `defaultSsotPath`).
  * - Pre-normalizes prompts: strips fenced code blocks, @[Quote] headers, blockquotes, @file refs, URLs, and neutral /goal|/plan prefixes,
- *   while suppressing non-planning slash commands (/bro, /ketchup, /unslop, etc.).
+ *   while suppressing non-planning slash/$skill commands.
  * - Antigravity: atomic wx-flag dedup per (conversationId, initialNumSteps, promptHash); short 20s TTL if initialNumSteps is omitted.
- * - Codex: strictly filters UserPromptSubmit only; no file dedup (Codex fires once per prompt).
+ * - Codex & Claude Code: strictly filters UserPromptSubmit only; no file dedup (fires once per user prompt).
  */
 
 import { createHash } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -28,11 +34,31 @@ function resolveSkillPath() {
   return resolve(dirname(invoked), "..", "SKILL.md");
 }
 
+function escapeRegex(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Load optional workspace `.verified-planning.json` cleanly (<1ms, fail-open).
+ */
+export function loadWorkspaceConfig(dir) {
+  if (!dir || typeof dir !== "string") return null;
+  try {
+    const cfgPath = join(resolve(dir), ".verified-planning.json");
+    if (!existsSync(cfgPath)) return null;
+    const raw = readFileSync(cfgPath, "utf8");
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 // Slash & Codex $skill command classification (never hijack sibling skills, never false-match bare URL routes like /learn or /research)
 const SIBLING_SKILLS = "bro|ketchup|ketchup-video|unslop|deslop|tdd|how|why|teach|fix-ci|babysit|compact|schedule|browser|learn|boost|recall|reflect|sharpen|no-comments|thermos|interrogate|architect|arena|swarm|statechart|figure-it-out|grill-me|grill-with-docs|grilling|wayfinder|triage|wizard|handoff|plugin|orchestrate-projects|project-iteration-loop|project-ops-lessons|poteto-mode|product-discovery-loop|research|idea-canvas|to-spec|to-tickets|implement|implement-spec|local-knowledge|visualize|codebase-design|improve-codebase-architecture|diagnosing-bugs|domain-modeling|loop-me";
 const HYPHENATED_SIBLING_SKILLS = "ketchup-video|fix-ci|no-comments|figure-it-out|grill-me|grill-with-docs|orchestrate-projects|project-iteration-loop|project-ops-lessons|poteto-mode|product-discovery-loop|idea-canvas|to-spec|to-tickets|implement-spec|local-knowledge|codebase-design|improve-codebase-architecture|diagnosing-bugs|domain-modeling|loop-me";
 const NON_PLANNING_SLASH = new RegExp(`^` + "`?" + `[/$](?:${SIBLING_SKILLS})` + "`?" + `(?![a-zA-Z0-9_\\/-])`, "i");
-// Mid-prompt: (a) Codex $skill anywhere (handles no-space CJK like 用$poteto-mode & backticks); (b) /skill after explicit invocation verb; (c) unambiguous hyphenated /skill
 const MID_PROMPT_SIBLING_DOLLAR = new RegExp(`(?<![a-zA-Z0-9_])\\$(?:${SIBLING_SKILLS})(?![a-zA-Z0-9_\\/-])`, "i");
 const MID_PROMPT_SIBLING_SLASH_VERB = new RegExp(`(?:请?用|使用|调用|走|\\b(?:use|run|invoke|call)\\b)\\s*` + "`?" + `[/$](?:${SIBLING_SKILLS})` + "`?" + `(?![a-zA-Z0-9_\\/-])`, "i");
 const MID_PROMPT_SIBLING_HYPHEN = new RegExp(`(?:^|[\\s，,。；;（(\`])\\/(?:${HYPHENATED_SIBLING_SKILLS})(?![a-zA-Z0-9_\\/-])`, "i");
@@ -46,15 +72,12 @@ export function normalizePrompt(rawPrompt) {
   let s = String(rawPrompt || "").trim();
   if (!s) return { text: "", suppressedSlash: false };
 
-  // Bound huge pasted docs while preserving beginning instruction + ending instruction
   if (s.length > 16000) {
     s = s.slice(0, 10000) + "\n\n" + s.slice(-4000);
   }
 
-  // Strip fenced code blocks
   s = s.replace(/```[\s\S]*?```/g, " ").replace(/~~~[\s\S]*?~~~/g, " ");
 
-  // Strip @[Quote] block before blank-line separator when followed by actual user instruction
   if (/^@\[Quote\]/i.test(s) && /\n\s*\n/.test(s)) {
     const parts = s.split(/\n\s*\n/);
     if (parts.length > 1 && parts.slice(1).join("\n").trim().length >= 4) {
@@ -62,7 +85,6 @@ export function normalizePrompt(rawPrompt) {
     }
   }
 
-  // Strip Markdown blockquote lines (> ...) when non-quoted text remains
   const nonQuoteLines = s
     .split(/\r?\n/)
     .filter((l) => !/^\s*>/.test(l))
@@ -72,18 +94,13 @@ export function normalizePrompt(rawPrompt) {
     s = nonQuoteLines;
   }
 
-  // Strip URLs (prevents https://example.com/verified-planning-guide from triggering EXPLICIT_TRIGGER)
   s = s.replace(/https?:\/\/\S+/gi, " ");
-
-  // Strip leading @file/path mentions (e.g. @docs/seo-geo-master-framework-2026.md)
   s = s.replace(/(?:^|\s)@[\w./-]+(?:\.[a-z0-9]+)\b/gi, " ").trim();
 
-  // Suppress non-planning leading slash/$skill commands and "figure it out" playbook triggers
   if (NON_PLANNING_SLASH.test(s) || FIGURE_IT_OUT_PHRASE.test(s)) {
     return { text: s, suppressedSlash: true };
   }
 
-  // Strip neutral wrapper slash prefixes (/goal, /plan, /teamwork)
   s = s.replace(NEUTRAL_SLASH_PREFIX, "").trim();
 
   return { text: s, suppressedSlash: false };
@@ -100,18 +117,15 @@ const META_SKILL_DISCUSSION_NEG = /(?:这个\s*skill|把.*做成\s*skill|升级.
 const PURE_DISCOVERY_NEG = /(?:0\s*(?:->|→|到)\s*1|\b(?:0\s+to\s+1|zero\s+to\s+one)\b|新产品.{0,12}(?:验证|发现|调研)|验证.{0,10}新想法|有没有人买单|需求验证|市场\s*cdd|商业尽调|最小\s*poc|\bpmf\b|用户访谈|客户发现|\b(?:product\s+discovery|customer\s+discovery|validate\s+a\s+new\s+(?:product|idea)|market\s+cdd|minimal\s+poc|product-discovery-loop)\b)/i;
 const POST_DISCOVERY_PLAN_OVERRIDE = /(?:执行清单|任务清单|(?<![a-zA-Z])sop(?![a-zA-Z])|落地方案|发布路线图|上线计划|上线路线图)/i;
 
-// Trivial edits / read-only inspection / ongoing execution / mechanical export / code interface sketch
 const TRIVIAL_PLAN_OP_NEG = /(?:错别字|拼写错误|润色.{0,10}措辞|\b(?:fix|update)\s+(?:the\s+)?(?:typo|typos|spelling|formatting)\b|读一下.{0,16}(?:路线图|清单|计划|方案|框架|sop)|看一下.{0,16}(?:清单|计划|路线图).{0,12}(?:几项|没做|还有|进度)|(?:还有几项|哪些)没做|什么时候出的|第\s*\d+\s*(?:点|条|列).{0,12}(?:写了什么|对吗|是什么)|\bhow\s+many\s+(?:tasks|items)\b|发到.{0,10}群|删掉过期的.{0,14}(?:清单|计划|文档)|转成\s*(?:jira|linear|github)?\s*ticket|\bconvert\s+.*\bto\s+tickets?\b)/i;
 const ONGOING_EXEC_NEG = /(?:(?:照着|按照?|根据).{0,18}(?:任务清单|执行清单|总?框架|路线图|执行计划|(?<![a-zA-Z])sop(?![a-zA-Z])).{0,12}(?:把|做|执行|推进|完成)|\bfollow\s+(?:the\s+)?(?:task\s+list|plan|sop|roadmap)\b)/i;
 const INTERFACE_SKETCH_NEG = /(?:接口签名|类型定义|函数签名|类图|\btype\s+signatures?\b)/i;
 const SOFTWARE_FRAMEWORK_NEG = /(?:(?:前端|后端|测试|开源|UI|Web|JS|CSS|Python|Java|Go|Rust|Vue|React|Next\.?js|Angular|Svelte|Django|Flask|Rails)\s*框架|\b(?:react|vue|next\.?js|svelte|angular|django|flask|rails|web|js|css)\s+framework\b)/i;
 
-// Pure git / code conflict / script / unit test / UI component tasks
 const PURE_GIT_NEG = /(?:(?:^|\s)git\s+(?:commit|push|pull|rebase|merge|cherry-pick|status|diff|checkout|stash)\b|\bmerge\s+conflict\b|\breopen\s+(?:pr|pull\s+request|issue)\s*#?\d*|\bpr\s*#\d+|帮我\s*(?:commit|提\s*pr|合代码))/i;
 const PURE_SCRIPT_OR_COMPONENT_NEG = /(?:(?:写(?:一?个)?|编写|实现).{0,18}(?:脚本|函数|单测|单元测试|组件|页面|工具|CLI|解析器|校验器)|\b(?:write|create|build|implement)\s+(?:an?\s+)?(?:\w+\s+){0,2}(?:unit\s+test|test\s+case|script|function|component|cli\s+tool|parser|linter|validator)\b)/i;
 const PURE_BUGFIX_NEG = /(?:修(?:一下|复)?\s*(?:这个|一下)?\s*(?:bug|报错|错误|异常|500|404|测试)|(?:fix|debug)\s+(?:this|the)\s+(?:bug|error|test|crash|build|issue)\b|改一下这(?:一行|个文件|个函数))/i;
 
-// Pure Q&A / lookup / translation / summarization (split CJK without \b and EN with \b)
 const PURE_QA_CJK_NEG = /^(?:(?:请问|麻烦|请)?(?:帮我)?(?:查一下|查查|搜一下|确认一下|问一下|解释一下|解释下|翻译一下|翻译下|总结一下|总结下|概括一下|概述一下|什么是|什么意思|为什么会|怎么理解)|(?:请)?(?:帮我)?把.{0,36}(?:翻译成|翻译为|总结|概括|解释))/;
 const PURE_QA_EN_NEG = /^(?:(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:what\s+is|what\s+are|how\s+does|tell\s+me\s+how|explain(?:\s+how\s+to)?|translate|summarize|summarise|look\s+up|check\s+whether|check\s+if)\b)/i;
 const QA_CHAINED_INTO_PLAN_CREATION = /(?:(?:然后|再|并|如果是的话就?|若是就?).{0,10}(?:(?:整理|制定|做|出|写|建|调整|重开)(?:一?[份套个])?.{0,20}(?:框架|规划|计划|方案|清单|路线图|冲突|(?<![a-zA-Z])sop(?![a-zA-Z]))|(?:用|走|跑)\s*`?(?:\$|\/)?verified-planning)|\b(?:and\s+(?:then\s+|if\s+so\s+)?|then\s+|if\s+so,?\s+)(?:(?:use|run|invoke|trigger)\s+`?(?:\$|\/)?verified-planning|(?:build|create|draft|outline|make|write|update|revise|re-?baseline)\s+(?:an?\s+|our\s+|the\s+)?(?:[\w-]+\s+){0,3}(?:plan|roadmap|framework|sop|checklist|task\s+list))\b)/i;
@@ -123,18 +137,18 @@ const CONTINGENCY_SOP_AUTHORING = /(?:(?:制定|做|写|设计|建)一?[份套�
 const EXPLICIT_CONFLICT_REOPEN = /(?:重开冲突|冲突重开|局部重开|\bconflict\s+reopen\b|\bre-?baseline\b)/i;
 const CONFLICT_ANCHOR_CN = /(?:原(?:来|先|有|本)?|之前|目前|当前|现有|正在执行|原先定|这条)的?.{0,14}(?:框架|规划|计划|方案|清单|路线图?|任务|假设|前提|渠道|供应商)/;
 const CONFLICT_ANCHOR_EN = /\b(?:existing|current|active|our|original|the)\s+(?:[\w-]+\s+){0,3}(?:plan|roadmap|framework|sop|task\s+list|assumption|premise|phase\s*\d+)\b/i;
-const CONFLICT_VERB_CN = /(?:冲突|矛盾|推翻|翻车|失效|走不通|行不通|对不上|不成立|发现其实|实际是|重开|局部调整|纠偏|改前提|砍半|只剩一半|减半|砍了|缩水|禁了|封了|封禁|下架|退役|废弃|停产|否决|不批|错了|政策变了|前提变了|要改|得重做|得调整|得重新调整)/;
-const CONFLICT_VERB_EN = /\b(?:contradict(?:s|ed)?|conflicts?\s+with|overturn(?:s|ed)?|re-?baseline|reopen\s+(?:the\s+)?(?:plan|framework|branch|module)|invalidates?\s+(?:phase|our|the|existing|active)|breaks?\s+(?:the|our)|blocks?\s+(?:the|our)|derails?|prohibited|banned|deprecated|won'?t\s+work|doesn'?t\s+work|no\s+longer\s+valid)\b/i;
+const CONFLICT_VERB_CN = /(?:冲突|矛盾|推翻|翻车|失效|走不通|行不通|对不上|不成立|发现其实|实际是|重开|局部调整|纠偏|改前提|砍半|只剩一半|减半|砍了|缩水|禁了|封了|封禁|下架|退役|废弃|停产|否决|不批|错了|政策变了|前提变了|要改|得重做|得调整|得重新调整|报\s*(?:401|403|404|410|451)|被拒|无权限)/;
+const CONFLICT_VERB_EN = /\b(?:contradict(?:s|ed)?|conflicts?\s+with|overturn(?:s|ed)?|re-?baseline|reopen\s+(?:the\s+)?(?:plan|framework|branch|module)|invalidates?\s+(?:phase|our|the|existing|active)|breaks?\s+(?:the|our)|blocks?\s+(?:the|our)|derails?|prohibited|banned|deprecated|won'?t\s+work|doesn'?t\s+work|no\s+longer\s+valid|returns?\s+(?:401|403|404|410|451)|permission\s+denied|access\s+denied)\b/i;
 const MIDFLIGHT_PHRASE = /(?:执行到一半|做到一半|中途发现|跑了一半|半路发现|实测推翻|复测发现|实测发现|测完发现|刚查到|刚确认|刚才发现|客户说.{0,16}(?:一半|砍|变|不)|老板刚否决|\bwe\s+just\s+learned\b|\bwait,\s+our\b|\bmid-?flight\b)/i;
 
 // 5. Mode 1: Framework / Plan / Roadmap / SOP / Task-list creation or overhaul
-const PLAN_NOUN_CN = /(?:(?:总|完整|架构|项目|业务|增长|运营|执行|治理|重构|迁移|升级|内容|合规|seo|geo)框架|(?:执行|项目|成长|增长|运营|季度|月度|年度|工作|上线|发布|推广|迁移|改造|合规|seo|geo|内容|产品|后端|前端)?(?:规划|计划)|(?:执行|技术|重构|增长|运营|项目|落地|应急|整改)方案|(?:任务|执行|待办|行动|排雷|检查|核查|验收|整改|合规|上线|落地)清单|路线图|任务拆解|里程碑|标准作业流程|(?:操作|全流程|客服|应急|上线)?\s*(?<![a-zA-Z])sop(?![a-zA-Z]))/i;
+const PLAN_NOUN_CN = /(?:(?:总|完整|架构|项目|业务|增长|运营|执行|治理|重构|迁移|升级|内容|合规|seo|geo)框架|(?:执行|项目|成长|增长|运营|季度|月度|年度|工作|上线|发布|推广|迁移|改造|合规|seo|geo|内容|产品|后端|前端)?(?:规划|计划)|(?:执行|技术|重构|增长|运营|项目|落地|应急|整改)方案|(?:任务|执行|待办|行动|排雷|检查|核查|验收|整改|合规|上线|落地|投放|草稿)清单|路线图|任务拆解|里程碑|标准作业流程|(?:操作|全流程|客服|应急|上线)?\s*(?<![a-zA-Z])sop(?![a-zA-Z]))/i;
 const PLAN_NOUN_EN = /\b(?:(?:master|project|strategic|technical|seo|growth|architecture|operational)\s+framework|roadmap|(?:master|action|project|execution|migration|implementation|rollout|sprint|refactor(?:ing)?|work|growth|launch|release|seo|content|cutover|remediation|upgrade|phased|quarterly|annual|\d+-day|q[1-4]|existing|current)\s+plan|(?:seo|growth|rollout|migration|go-to-market)\s+strategy|(?:action\s+|launch\s+|release\s+|qa\s+)?checklist|task\s+list|blueprint|playbook|runbook|end-to-end\s+sop|\bsop\b)\b/i;
 const PLAN_ACTION_CN = /(?:(?:做|建|写|出|列|整理|排)(?:一?[个份套张]|出)|建立|设计|制定|规划|梳理|拆解|搭建|重构|重写|重做|更新|完善|盘一遍|调整|修改|来一份|给一份|要一份)/;
 const PLAN_ACTION_EN = /\b(?:build|create|design|draft|write|make|outline|structure|map\s+out|put\s+together|lay\s+out|break\s+down|overhaul|revise|restructure|consolidate|update|plan\s+out|need\s+(?:a|an)|help\s+(?:me|us))\b/i;
 const COLLOQUIAL_PLAN_CN = /(?:规划一下|排个|拆一下|分阶段).{0,24}(?:怎么做|几个阶段|30\s*天|60\s*天|90\s*天|下季度|排期|里程碑|步骤|工作)/;
 const COLLOQUIAL_PLAN_EN = /\bplan\s+out\b.{0,40}\b(?:step\s+by\s+step|phased|roadmap|milestones?)\b/i;
-const FORCED_LITE_DRAFT_CN = /(?:走|按|用)\s*lite.{0,24}(?:草稿|清单|方案|计划|迁移)/i;
+const FORCED_LITE_DRAFT_CN = /(?:走|按|用)\s*lite.{0,45}(?:草稿|清单|方案|计划|迁移)/i;
 
 // 6. Tier hints (strictly aligned with SKILL.md Section 2)
 const DEEP_RISK_HINT = /(?:总框架|完整框架|专家级|深度核验|多轮对抗|唯一真源|\bssot\b|(?:走|按|用|升至)\s*deep\b|\bdeep\s+(?:tier|mode|plan|framework)\b|受限行业|受限品|合规|封号|违禁|限流|广告审核|私信引流|补剂|保健品|膳食营养|功效宣称|\bfda\b|专利|政策|大迁移|生产迁移|线上迁移|数据库迁移|生产环境|法律|隐私|金融|财务|支付|资金|算法|长期路线图|多月|\bmaster\s+framework\b|\bend-to-end\s+sop\b|\bmigration\s+plan\b|\bprod(?:uction)?\s+migration\b|\bcompliance\b|\bpolicy\b|\bban\b|\bregulated\b|\bsupplements?\b|\bhealth\s+claims?\b|\bmedical\s+claims?\b|\brestricted\s+category\b|\blegal\b|\bprivacy\b|\bgdpr\b|\bhipaa\b|\bpci\b|\bpatent\b|\bfinanc(?:e|ial)\b|\bpayment\b|\balgorithm\b)/i;
@@ -163,13 +177,29 @@ function isConflictReopen(s) {
   return false;
 }
 
-function pickMode1TierHint(s) {
-  const hasDeep = DEEP_RISK_HINT.test(s);
+function matchesProjectDeepKeyword(s, config) {
+  const list = Array.isArray(config?.deepTriggerKeywords) ? config.deepTriggerKeywords : [];
+  for (const kw of list) {
+    if (typeof kw !== "string" || kw.trim().length < 2) continue;
+    const esc = escapeRegex(kw.trim());
+    const re = /^[a-zA-Z0-9_.-]+$/.test(kw.trim())
+      ? new RegExp(`(?<![a-zA-Z0-9_])${esc}(?![a-zA-Z0-9_])`, "i")
+      : new RegExp(esc, "i");
+    if (re.test(s)) return kw.trim();
+  }
+  return null;
+}
+
+function pickMode1TierHint(s, config = null) {
+  const projectDeepHit = matchesProjectDeepKeyword(s, config);
+  const hasDeep = DEEP_RISK_HINT.test(s) || Boolean(projectDeepHit);
   const hasLite = LITE_HINT.test(s);
   const forcedLite = EXPLICIT_LITE_FORCE.test(s);
-  // Highest triggered tier ALWAYS wins (SKILL.md Section 2)
   if (hasDeep && forcedLite) {
     return "Deep risk detected while Lite requested — escalate to Deep OR require DRAFT / UNVERIFIED banner";
+  }
+  if (projectDeepHit) {
+    return `Deep (project .verified-planning.json keyword "${projectDeepHit}" triggered; verify in Stage 0)`;
   }
   if (hasDeep) {
     return "Deep (any-1 Deep trigger likely met; verify in Stage 0)";
@@ -180,7 +210,7 @@ function pickMode1TierHint(s) {
   return "Standard (default; verify in Stage 0)";
 }
 
-export function classifyPrompt(rawPrompt) {
+export function classifyPrompt(rawPrompt, config = null) {
   const { text: prompt, suppressedSlash } = normalizePrompt(rawPrompt);
   if (suppressedSlash) return { matched: false, reason: "other_slash_command" };
   if (!prompt || prompt.length < 4) return { matched: false, reason: "empty" };
@@ -202,7 +232,7 @@ export function classifyPrompt(rawPrompt) {
     return { matched: false, reason: "other_slash_command" };
   }
 
-  // 1. Pure Q&A / explanation / translation / summarization (runs BEFORE EXPLICIT_TRIGGER so "What is verified-planning?" never hijacks)
+  // 1. Pure Q&A / explanation / translation / summarization
   if ((PURE_QA_CJK_NEG.test(prompt) || PURE_QA_EN_NEG.test(prompt)) && !QA_CHAINED_INTO_PLAN_CREATION.test(prompt)) {
     return { matched: false, reason: "pure_qa_lookup" };
   }
@@ -217,7 +247,7 @@ export function classifyPrompt(rawPrompt) {
     return {
       matched: true,
       mode: mode2 ? "Mode 2 (Update / Conflict Reopen)" : "Mode 1 (Create / Overhaul Plan)",
-      tierHint: mode2 ? "Classify blast radius Level 1 / 2 / 3 before mutating SSOT" : pickMode1TierHint(prompt),
+      tierHint: mode2 ? "Classify blast radius Level 1 / 2 / 3 before mutating SSOT" : pickMode1TierHint(prompt, config),
       reason: "explicit",
     };
   }
@@ -233,7 +263,7 @@ export function classifyPrompt(rawPrompt) {
     return { matched: false, reason: "interface_sketch" };
   }
 
-  // 4. Pure 0->1 product discovery -> route to product-discovery-loop
+  // 4. Pure 0->1 product discovery
   if (PURE_DISCOVERY_NEG.test(prompt) && !POST_DISCOVERY_PLAN_OVERRIDE.test(prompt)) {
     return { matched: false, reason: "product_discovery_route" };
   }
@@ -252,7 +282,7 @@ export function classifyPrompt(rawPrompt) {
     return { matched: false, reason: "pure_bugfix" };
   }
 
-  // 6. Mode 2: Mid-flight conflict / surgical reopen (checked before Mode 1 so conflict+revise routes to Mode 2)
+  // 6. Mode 2: Mid-flight conflict / surgical reopen
   if (isConflictReopen(prompt)) {
     return {
       matched: true,
@@ -272,7 +302,7 @@ export function classifyPrompt(rawPrompt) {
     return {
       matched: true,
       mode: "Mode 1 (Create / Overhaul Plan)",
-      tierHint: pickMode1TierHint(prompt),
+      tierHint: pickMode1TierHint(prompt, config),
       reason: "plan_creation",
     };
   }
@@ -314,19 +344,17 @@ export async function shouldSkipDuplicateAgy(conversationId, initialNumSteps, pr
       if (err?.code === "EEXIST") {
         const st = await stat(marker).catch(() => null);
         if (st && now - st.mtimeMs < ttlMs) {
-          return true; // Duplicate within active window
+          return true;
         }
-        // Expired lock: remove and re-acquire atomically
         await rm(marker, { force: true }).catch(() => {});
         try {
           await tryAcquire();
         } catch (err2) {
-          if (err2?.code === "EEXIST") return true; // Lost atomic race to sibling
+          if (err2?.code === "EEXIST") return true;
         }
       }
     }
 
-    // Sweep expired markers across directory (up to 256 entries so expired files never starve)
     const files = await readdir(baseDir).catch(() => []);
     if (files.length > 64) {
       await Promise.all(
@@ -345,26 +373,45 @@ export async function shouldSkipDuplicateAgy(conversationId, initialNumSteps, pr
   return false;
 }
 
-function buildReminder(result, skillPath) {
+function buildReminder(result, skillPath, config = null) {
   let modeGuidance;
   if (result.mode.startsWith("Mode 2")) {
     modeGuidance =
-      "Load references/conflict-reopen.md, freeze only the impacted branch, verify the new fact, classify Level 1/2/3 blast radius, log L3, run 4-place sweep + scripts/validate_plan.mjs, and report a 4-line Delta brief.";
+      "Load references/conflict-reopen.md, freeze only the impacted branch, verify the new fact, classify Level 1/2/3 blast radius, log L3, run 4-place sweep + scripts/validate_plan.mjs --workspace . --sweep-l3, and report a 4-line Delta brief.";
   } else if (result.tierHint.includes("DRAFT / UNVERIFIED")) {
     modeGuidance =
-      "Honor the user's Lite override ONLY via Guardrail 4 (Forced-Lite Fast-Path): place the top 'DRAFT / UNVERIFIED' banner, stay chat-only (do NOT overwrite SSOT, supersede legacy plans, edit AGENTS/GEMINI.md, or sync Idea Canvas), list unverified assumptions & risk flags, and note that Deep verification is required before live execution (if user insists on saving a draft file, run scripts/validate_plan.mjs --tier lite).";
+      "Honor the user's Lite override ONLY via Guardrail 4 (Forced-Lite Fast-Path): place the top 'DRAFT / UNVERIFIED' banner, stay chat-only (do NOT overwrite SSOT, supersede legacy plans, edit AGENTS/GEMINI.md, or sync any tracker), list unverified assumptions & risk flags, and note that Deep verification is required before live execution (if user insists on saving a draft file, run scripts/validate_plan.mjs --tier lite).";
   } else if (result.tierHint.startsWith("Lite (")) {
     modeGuidance =
       "Verify all 4 Lite criteria in Stage 0 (escalate immediately if any fails), declare tier in 1 line, run targeted primary check + lightweight feasibility/policy check (skip Gate 2 unless hidden risk surfaces), and run scripts/validate_plan.mjs --tier lite if saving a file.";
   } else {
     modeGuidance =
-      "Declare tier (Lite/Standard/Deep) in 1 line after Stage 0 probe, run four-track search + context-isolated red-team per tier, pass Human Gate 2 before full task expansion, and run scripts/validate_plan.mjs on the final SSOT doc.";
+      "Declare tier (Lite/Standard/Deep) in 1 line after Stage 0 probe, run four-track search + context-isolated red-team per tier, pass Human Gate 2 before full task expansion, and run scripts/validate_plan.mjs --workspace . on the final SSOT doc.";
   }
-  return [
+
+  const lines = [
     `[verified-planning Hook Triggered] Detected ${result.mode} (initial hint: ${result.tierHint}).`,
     `Read ${skillPath} in full before drafting any framework, roadmap, SOP, task list, or plan update.`,
-    `Execution floor: ${modeGuidance} If the user actually wants 0->1 product discovery, one-off lookup, or direct code execution, decline verified-planning and route to product-discovery-loop / research / poteto-mode (or direct execution) instead.`,
-  ].join("\n");
+    `Execution floor: ${modeGuidance} If the user actually wants 0->1 product discovery, one-off lookup, or direct code execution, decline verified-planning and route to the appropriate workflow instead.`,
+  ];
+
+  if (config) {
+    const hints = [];
+    if (typeof config.defaultSsotPath === "string" && config.defaultSsotPath.trim()) {
+      hints.push(`defaultSsotPath=${config.defaultSsotPath.trim()}`);
+    }
+    if (config.tracker?.boardId) {
+      hints.push(`tracker=${config.tracker.type || "board"}:${config.tracker.boardId}`);
+    }
+    if (typeof config.traceLogPath === "string" && config.traceLogPath.trim()) {
+      hints.push(`traceLogPath=${config.traceLogPath.trim()}`);
+    }
+    if (hints.length > 0) {
+      lines.push(`Project config (.verified-planning.json): ${hints.join(", ")}.`);
+    }
+  }
+
+  return lines.join("\n");
 }
 
 function emit(obj) {
@@ -398,14 +445,21 @@ async function main() {
     if (payload.hookEventName !== "PreInvocation") emit({});
     if (typeof payload.invocationNum === "number" && payload.invocationNum > 0) emit({});
   } else {
-    // Codex: strictly ignore non-UserPromptSubmit events (e.g. SessionStart, PreToolUse)
+    // Codex & Claude Code: strictly ignore non-UserPromptSubmit events (e.g. SessionStart, PreToolUse, Stop)
     if (payload.hook_event_name && payload.hook_event_name !== "UserPromptSubmit") emit({});
   }
 
   const prompt = isAgy ? payload.lastUserInput : payload.prompt;
   if (typeof prompt !== "string" || !prompt.trim()) emit({});
 
-  const result = classifyPrompt(prompt);
+  const workspaceDir =
+    payload.cwd ||
+    payload.workspacePath ||
+    (Array.isArray(payload.workspacePaths) ? payload.workspacePaths[0] : null) ||
+    process.cwd();
+  const config = loadWorkspaceConfig(workspaceDir);
+
+  const result = classifyPrompt(prompt, config);
   if (!result.matched) emit({});
 
   if (isAgy) {
@@ -415,10 +469,11 @@ async function main() {
   }
 
   const skillPath = resolveSkillPath();
-  const text = buildReminder(result, skillPath);
+  const text = buildReminder(result, skillPath, config);
   if (isAgy) {
     emit({ injectSteps: [{ systemMessage: { systemMessage: text } }] });
   } else {
+    // Compatible with both OpenAI Codex and Claude Code UserPromptSubmit JSON hook protocol
     emit({
       hookSpecificOutput: {
         hookEventName: payload.hook_event_name || "UserPromptSubmit",

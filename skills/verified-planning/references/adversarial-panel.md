@@ -25,6 +25,10 @@ Read this file during **Stage 3** (and Stage 4 post-expansion check / Level 2–
   - After invoking subagents, end the turn (do not poll in a loop); the runtime wakes you automatically when each critic sends its JSON report back via `send_message`.
 - **Codex**:
   - Dispatch parallel read-only `spawn_agent` critics with the same stripped inline briefs, collect outputs with `wait_agent`, and explicitly release finished critics with `close_agent` before launching subsequent rounds (prevents hitting Codex's concurrent thread cap across multi-round Deep runs).
+- **Claude Code**:
+  - Dispatch parallel read-only subagents (`Agent` / `Task` tool with read-only instructions) using the exact same stripped inline briefs; never pass the full narrative draft file path.
+- **Optional Process Audit Trail (`planning-trace.jsonl`)**:
+  - On `Deep` runs (or whenever `traceLogPath` is configured in `.verified-planning.json`), append one JSON line per Stage 1 disconfirmation search, Stage 3 critic finding + Coordinator resolution, and Gate 2 decision so `validate_plan.mjs --check-trace <path>` can verify the process deterministically.
 
 ### Sequential Fallback Protocol (Authorized Exception When Subagents Are Unavailable)
 
@@ -93,7 +97,7 @@ After expanding Phase 0–1 concrete tasks and SOP gates in Stage 4 (**mandatory
 
 ## 4. Mandatory Coordinator Resolution, Escalation & Convergence
 
-Aligned with `research` Constitution `R6`, the Coordinator triages **every** surviving challenge before exiting Stage 3:
+The Coordinator triages **every** surviving challenge (evidence-graded disposition matrix) before exiting Stage 3:
 
 | Resolution | Required Action |
 | :--- | :--- |

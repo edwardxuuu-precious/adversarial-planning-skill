@@ -29,9 +29,13 @@ function runNodeScript(scriptPath) {
   console.log(`PASS: ${scriptPath.split("/").pop()} -> ${res.stdout.trim()}`);
 }
 
-// 1 & 2. Run functional test suites
+// 1, 2 & 2b. Run functional test suites & behavioral eval checks
 runNodeScript(join(__dirname, "test_hook.mjs"));
 runNodeScript(join(__dirname, "test_validator.mjs"));
+const evalRunner = join(PLUGIN_DIR, "evals", "check_evals.mjs");
+if (existsSync(evalRunner)) {
+  runNodeScript(evalRunner);
+}
 
 // 3. Manifest & version sync checks
 const pluginJson = JSON.parse(readFileSync(join(PLUGIN_DIR, "plugin.json"), "utf8"));
@@ -58,13 +62,23 @@ assert.ok(shortDescMatch, "openai.yaml must define short_description");
 const sdLen = shortDescMatch[1].length;
 assert.ok(sdLen >= 25 && sdLen <= 64, `openai.yaml short_description length ${sdLen} violates Codex 25-64 char spec`);
 
-// 5. All relative Markdown links inside SKILL.md and references/*.md must resolve
+// 5. All relative Markdown links inside SKILL.md, references/*.md, READMEs, examples/*.md & evals/*.md must resolve
 const mdFiles = [
   join(SKILL_DIR, "SKILL.md"),
   ...readdirSync(join(SKILL_DIR, "references"))
     .filter((f) => f.endsWith(".md"))
     .map((f) => join(SKILL_DIR, "references", f)),
 ];
+for (const optionalMd of ["README.md", "README.zh-CN.md", "evals/README.md"]) {
+  const full = join(PLUGIN_DIR, optionalMd);
+  if (existsSync(full)) mdFiles.push(full);
+}
+const examplesDir = join(PLUGIN_DIR, "examples");
+if (existsSync(examplesDir)) {
+  for (const f of readdirSync(examplesDir).filter((x) => x.endsWith(".md"))) {
+    mdFiles.push(join(examplesDir, f));
+  }
+}
 for (const file of mdFiles) {
   const txt = readFileSync(file, "utf8")
     .replace(/```[\s\S]*?```/g, "")
@@ -78,10 +92,13 @@ for (const file of mdFiles) {
   }
 }
 
-// 6. Portability check: ALL scripts must NOT hardcode /Users/<name>/ paths
+// 6. Portability check: ALL scripts (and eval runner if present) must NOT hardcode /Users/<name>/ paths
 for (const scriptFile of ["hook.mjs", "validate_plan.mjs", "test_hook.mjs", "test_validator.mjs"]) {
   const body = readFileSync(join(__dirname, scriptFile), "utf8");
   assert.ok(!/\/Users\/[a-zA-Z0-9._-]+\//.test(body), `Hardcoded /Users/... path detected in ${scriptFile}`);
+}
+if (existsSync(evalRunner)) {
+  assert.ok(!/\/Users\/[a-zA-Z0-9._-]+\//.test(readFileSync(evalRunner, "utf8")), "Hardcoded /Users/... path detected in evals/check_evals.mjs");
 }
 
 // 7. Live hooks.json shell command smoke test from PLUGIN_DIR

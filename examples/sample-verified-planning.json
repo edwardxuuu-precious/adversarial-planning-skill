@@ -1,0 +1,22 @@
+{
+  "defaultSsotPath": "examples/sample-deep-plan.md",
+  "deepTriggerKeywords": [
+    "billing migration",
+    "webhook outbox",
+    "pci cardholder"
+  ],
+  "forbiddenTerms": [
+    "SyncWebhookV1",
+    "MemoryIdempotencyMap",
+    "LegacyTaxCache24h"
+  ],
+  "l3SweepExclude": [
+    "docs/archive",
+    "benchmarks"
+  ],
+  "tracker": {
+    "type": "github-issues",
+    "boardId": "billing-migration-2026"
+  },
+  "traceLogPath": "examples/sample-planning-trace.jsonl"
+}

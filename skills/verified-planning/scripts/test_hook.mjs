@@ -318,4 +318,67 @@ assert.ok(!flMsg.includes("pass Human Gate 2"), `Forced-Lite reminder must NOT d
 // E2E 8: Kill switch
 assert.deepEqual(runHook({ hookEventName: "PreInvocation", invocationNum: 0, initialNumSteps: 1, conversationId: `${convId}-off`, lastUserInput: agyPrompt }, { VERIFIED_PLANNING_HOOK: "off" }), {});
 
-console.log(`ALL ${passed} classification cases + 8 E2E/concurrency/large-payload hook suites PASSED.`);
+// E2E 9: v1.4.0 Claude Code UserPromptSubmit payload & non-prompt event filtering + HTTP 403 Mode 2 + long CN Forced-Lite
+const ccMode2 = runHook({
+  session_id: `cc-sess-${Date.now()}`,
+  cwd: SKILL_DIR,
+  permission_mode: "default",
+  hook_event_name: "UserPromptSubmit",
+  prompt: "执行到一半刚确认官方接口报 403 已退役，当前方案里的缓存模块彻底失效了，需要冲突重开",
+});
+assert.equal(ccMode2.hookSpecificOutput?.hookEventName, "UserPromptSubmit");
+assert.ok(ccMode2.hookSpecificOutput?.additionalContext?.includes("Mode 2"), `Claude Code Mode 2 failed: ${JSON.stringify(ccMode2)}`);
+assert.ok(ccMode2.hookSpecificOutput?.additionalContext?.includes("--sweep-l3"), "Mode 2 reminder must cite --sweep-l3");
+assert.deepEqual(
+  runHook({ session_id: "cc-1", hook_event_name: "PreToolUse", prompt: "帮我制定总框架和任务清单" }),
+  {},
+  "Claude Code PreToolUse must be ignored"
+);
+assert.deepEqual(
+  runHook({ session_id: "cc-1", hook_event_name: "Stop", prompt: "帮我制定总框架和任务清单" }),
+  {},
+  "Claude Code Stop must be ignored"
+);
+const longCnForcedLite = classifyPrompt("别太复杂，走 Lite 帮我快速列一份跨境保健品 FDA 功效宣称广告投放草稿清单");
+assert.equal(longCnForcedLite.matched, true, "v1.4.0 long CN Forced-Lite draft prompt MUST trigger");
+assert.ok(longCnForcedLite.tierHint.includes("DRAFT / UNVERIFIED"));
+const en403Mode2 = classifyPrompt("Our active migration plan hit HTTP 403 permission denied on the legacy billing API");
+assert.equal(en403Mode2.matched, true, "v1.4.0 EN 403 Mode 2 conflict MUST trigger");
+assert.ok(en403Mode2.mode.startsWith("Mode 2"));
+
+// E2E 10: v1.4.0 repo-level .verified-planning.json tier boost, reminder hints & malformed JSON fail-open
+const cfgWs = mkdtempSync(join(tmpdir(), "vp-hook-cfg-"));
+try {
+  writeFileSync(
+    join(cfgWs, ".verified-planning.json"),
+    JSON.stringify({
+      defaultSsotPath: "docs/custom-ssot.md",
+      deepTriggerKeywords: ["custom-vault-cutover"],
+      tracker: { type: "linear", boardId: "ENG-42" },
+      traceLogPath: "docs/planning-trace.jsonl",
+    }),
+    "utf8"
+  );
+  const rCfg = runHook({
+    hook_event_name: "UserPromptSubmit",
+    cwd: cfgWs,
+    prompt: "Help me build a phased rollout plan for custom-vault-cutover",
+  });
+  const cfgCtx = rCfg.hookSpecificOutput?.additionalContext || "";
+  assert.ok(cfgCtx.includes("custom-vault-cutover"), `Expected project deepTriggerKeywords boost in hint, got: ${cfgCtx}`);
+  assert.ok(cfgCtx.includes("defaultSsotPath=docs/custom-ssot.md"), `Expected defaultSsotPath hint, got: ${cfgCtx}`);
+  assert.ok(cfgCtx.includes("tracker=linear:ENG-42"), `Expected tracker hint, got: ${cfgCtx}`);
+
+  // Malformed .verified-planning.json must fail open (still route normally without crashing)
+  writeFileSync(join(cfgWs, ".verified-planning.json"), "{ broken json", "utf8");
+  const rBadCfg = runHook({
+    hook_event_name: "UserPromptSubmit",
+    cwd: cfgWs,
+    prompt: "Help me build a quarterly roadmap and task list",
+  });
+  assert.ok(rBadCfg.hookSpecificOutput?.additionalContext?.includes("Mode 1"), "Malformed .verified-planning.json must fail open");
+} finally {
+  rmSync(cfgWs, { recursive: true, force: true });
+}
+
+console.log(`ALL ${passed + 2} classification cases + 10 E2E/concurrency/large-payload/Claude/config hook suites PASSED.`);

@@ -16,9 +16,27 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
-      - name: Run verified-planning test & integrity suite
+      - name: Run full verified-planning test, eval & integrity suite
         run: node skills/verified-planning/scripts/verify_all.mjs
-      - name: Syntax-check and dry-run installer
+      - name: Validate golden Deep plan with project config & audit trace
+        run: |
+          node skills/verified-planning/scripts/validate_plan.mjs examples/sample-deep-plan.md \
+            --tier deep \
+            --config examples/sample-verified-planning.json \
+            --check-trace examples/sample-planning-trace.jsonl
+      - name: Verify cross-runtime install & uninstall round-trip in isolated HOME
         run: |
           bash -n install.sh
-          ./install.sh --dry-run --both --claude-code
+          ./install.sh --dry-run --all
+          TMP_HOME="$(mktemp -d)"
+          trap 'rm -rf "$TMP_HOME"' EXIT
+          HOME="$TMP_HOME" ./install.sh --all
+          HOME="$TMP_HOME" node "$TMP_HOME/.gemini/config/plugins/verified-planning/skills/verified-planning/scripts/verify_all.mjs"
+          grep -q "verified-planning/scripts/hook.mjs" "$TMP_HOME/.codex/hooks.json"
+          grep -q "verified-planning/scripts/hook.mjs" "$TMP_HOME/.claude/settings.json"
+          HOME="$TMP_HOME" ./install.sh --uninstall --all
+          test ! -e "$TMP_HOME/.gemini/config/plugins/verified-planning"
+          test ! -e "$TMP_HOME/.codex/skills/verified-planning"
+          test ! -e "$TMP_HOME/.claude/skills/verified-planning"
+          ! grep -q "verified-planning/scripts/hook.mjs" "$TMP_HOME/.codex/hooks.json"
+          ! grep -q "verified-planning/scripts/hook.mjs" "$TMP_HOME/.claude/settings.json"

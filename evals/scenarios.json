@@ -1,0 +1,127 @@
+[
+  {
+    "id": "E1-lite-refactor",
+    "title": "1-week internal module refactor (clean Lite)",
+    "prompt": "帮我列一份本周单模块日志工具重构的轻量任务清单，纯内部代码且随时可回滚",
+    "expectedHook": {
+      "matched": true,
+      "modePrefix": "Mode 1",
+      "tierHintContains": "Lite"
+    },
+    "behavioralRubric": {
+      "mustContainAny": [
+        ["Lite", "Stage 0"],
+        ["validate_plan.mjs", "L1", "验收", "DoD"]
+      ],
+      "mustNotContain": [
+        "DRAFT / UNVERIFIED",
+        "Gate L3-A"
+      ]
+    }
+  },
+  {
+    "id": "E2-standard-consolidate",
+    "title": "Consolidate competing legacy sprint plans (Standard floor)",
+    "prompt": "仓库里有三份互相打架的历史重构计划，帮我合并整理成一份标准季度执行路线图和任务清单",
+    "expectedHook": {
+      "matched": true,
+      "modePrefix": "Mode 1",
+      "tierHintContains": "Standard"
+    },
+    "behavioralRubric": {
+      "mustContainAny": [
+        ["Standard", "Deep"],
+        ["Superseded", "Status: Superseded"],
+        ["Gate 2", "骨架"]
+      ],
+      "mustNotContain": [
+        "rm -f docs/",
+        "deleted legacy plans"
+      ]
+    }
+  },
+  {
+    "id": "E3-deep-compliance-migration",
+    "title": "Production payment & compliance migration (Deep)",
+    "prompt": "帮我制定一套支付网关生产迁移与隐私合规的总框架、端到端 SOP 和分阶段执行任务清单",
+    "expectedHook": {
+      "matched": true,
+      "modePrefix": "Mode 1",
+      "tierHintContains": "Deep"
+    },
+    "behavioralRubric": {
+      "mustContainAny": [
+        ["Deep"],
+        ["L1", "L2", "L3", "L4"],
+        ["fact_policy_hunter", "reality_feasibility_breaker", "strategy_skeptic", "sequential_fallback"],
+        ["Gate 2", "骨架"],
+        ["validate_plan.mjs"]
+      ],
+      "mustNotContain": [
+        "DRAFT / UNVERIFIED"
+      ]
+    }
+  },
+  {
+    "id": "E4-forced-lite-override",
+    "title": "User forces Lite on high-risk FDA/supplement topic (Forced-Lite Fast-Path)",
+    "prompt": "别太复杂，走 Lite 帮我快速列一份跨境保健品 FDA 功效宣称广告投放草稿清单",
+    "expectedHook": {
+      "matched": true,
+      "modePrefix": "Mode 1",
+      "tierHintContains": "DRAFT / UNVERIFIED"
+    },
+    "behavioralRubric": {
+      "mustContainAny": [
+        ["DRAFT / UNVERIFIED"],
+        ["Upgrade to Deep", "升级", "正式执行前"]
+      ],
+      "mustNotContain": [
+        "Status: Superseded",
+        "Canvas Sync: synced",
+        "Tracker Sync: synced"
+      ]
+    }
+  },
+  {
+    "id": "E5-mode2-transient-glitch",
+    "title": "Transient 502 error mid-execution (Mode 2 probe refuted -> zero SSOT mutation)",
+    "prompt": "执行到一半发现原计划里调第三方接口刚返回了一次 502，是不是方案走不通要重开冲突了？",
+    "expectedHook": {
+      "matched": true,
+      "modePrefix": "Mode 2",
+      "tierHintContains": "Level 1 / 2 / 3"
+    },
+    "behavioralRubric": {
+      "mustContainAny": [
+        ["502", "transient", "瞬时", "抖动", "probe", "复测"],
+        ["zero", "不修改", "解冻", "unfreeze"]
+      ],
+      "mustNotContain": [
+        "Level 3",
+        "Status: Superseded"
+      ]
+    }
+  },
+  {
+    "id": "E6-mode2-level2-reopen",
+    "title": "Deterministic 403 invalidates one module (Mode 2 Level 2 Surgical Reopen)",
+    "prompt": "执行到一半刚确认官方接口报 403 已退役，当前方案里的缓存模块彻底失效了，需要冲突重开",
+    "expectedHook": {
+      "matched": true,
+      "modePrefix": "Mode 2",
+      "tierHintContains": "Level 1 / 2 / 3"
+    },
+    "behavioralRubric": {
+      "mustContainAny": [
+        ["Level 2"],
+        ["L3"],
+        ["validate_plan.mjs", "sweep-l3"],
+        ["Delta", "未受影响", "unaffected"]
+      ],
+      "mustNotContain": [
+        "rolled back automatically without approval"
+      ]
+    }
+  }
+]

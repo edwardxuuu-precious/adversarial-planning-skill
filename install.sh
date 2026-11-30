@@ -2,11 +2,15 @@
 set -euo pipefail
 
 # Cross-runtime installer & uninstaller for verified-planning (adversarial-planning-skill).
-# Supports Google Antigravity, OpenAI Codex, and Claude Code.
+# Supports Google Antigravity, OpenAI Codex ($CODEX_HOME or ~/.codex), and Claude Code (~/.claude).
+# Preserves symlinked dotfiles configs, preserves restrictive matchers, and tolerates spaces in paths.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 SKILL_REL="skills/verified-planning"
 SKILL_SRC="${SCRIPT_DIR}/${SKILL_REL}"
+CODEX_DIR="${CODEX_HOME:-${HOME}/.codex}"
+CLAUDE_DIR="${HOME}/.claude"
+AGY_PLUGIN_DST="${HOME}/.gemini/config/plugins/verified-planning"
 
 TARGET_ANTIGRAVITY=0
 TARGET_CODEX=0
@@ -15,6 +19,7 @@ USE_COPY=0
 SKIP_HOOKS=0
 DRY_RUN=0
 UNINSTALL=0
+HAD_ERROR=0
 
 usage() {
   cat <<'EOF'
@@ -23,9 +28,9 @@ Usage: ./install.sh [OPTIONS]
 Install or uninstall the verified-planning skill & auto-trigger hooks across
 Antigravity, OpenAI Codex, and Claude Code.
 
-Targets (auto-detects ~/.gemini, ~/.codex, ~/.claude if none specified):
+Targets (auto-detects ~/.gemini, $CODEX_HOME/~/.codex, ~/.claude if none specified):
   --antigravity   Antigravity plugin (~/.gemini/config/plugins/verified-planning)
-  --codex         Codex skill (~/.codex/skills/verified-planning) + ~/.codex/hooks.json
+  --codex         Codex skill ($CODEX_HOME/skills/verified-planning) + $CODEX_HOME/hooks.json
   --claude-code   Claude Code skill (~/.claude/skills/verified-planning) + ~/.claude/settings.json
   --both          Both Antigravity and Codex
   --all           All three runtimes (Antigravity + Codex + Claude Code)
@@ -33,7 +38,7 @@ Targets (auto-detects ~/.gemini, ~/.codex, ~/.claude if none specified):
 Options:
   --uninstall     Cleanly remove installed skill/plugin & strip only verified-planning hook entries
   --copy          Copy files instead of symlinking for Codex / Claude Code
-  --no-hooks      Skip registering UserPromptSubmit hooks in Codex / Claude Code configs
+  --no-hooks      Skip modifying UserPromptSubmit hooks in Codex / Claude Code configs
   --dry-run       Show planned changes without modifying any files
   -h, --help      Show this help message
 EOF
@@ -61,11 +66,10 @@ if [[ $UNINSTALL -eq 0 && ! -f "${SKILL_SRC}/SKILL.md" ]]; then
   exit 1
 fi
 
-# Auto-detect targets if user passed no explicit target flags
 if [[ $TARGET_ANTIGRAVITY -eq 0 && $TARGET_CODEX -eq 0 && $TARGET_CLAUDE -eq 0 ]]; then
   [[ -d "${HOME}/.gemini" ]] && TARGET_ANTIGRAVITY=1
-  [[ -d "${HOME}/.codex" ]] && TARGET_CODEX=1
-  [[ -d "${HOME}/.claude" ]] && TARGET_CLAUDE=1
+  [[ -d "${CODEX_DIR}" ]] && TARGET_CODEX=1
+  [[ -d "${CLAUDE_DIR}" ]] && TARGET_CLAUDE=1
   if [[ $TARGET_ANTIGRAVITY -eq 0 && $TARGET_CODEX -eq 0 && $TARGET_CLAUDE -eq 0 ]]; then
     TARGET_ANTIGRAVITY=1
   fi
@@ -85,7 +89,7 @@ find_node() {
 }
 
 install_antigravity() {
-  local dst="${HOME}/.gemini/config/plugins/verified-planning"
+  local dst="${AGY_PLUGIN_DST}"
   local dst_real
   dst_real="$(resolve_dir "$dst")"
 
@@ -106,6 +110,7 @@ install_antigravity() {
   cp "${SCRIPT_DIR}/plugin.json" "${SCRIPT_DIR}/hooks.json" "${SCRIPT_DIR}/README.md" "${dst}/"
   [[ -f "${SCRIPT_DIR}/README.zh-CN.md" ]] && cp "${SCRIPT_DIR}/README.zh-CN.md" "${dst}/"
   [[ -f "${SCRIPT_DIR}/LICENSE" ]] && cp "${SCRIPT_DIR}/LICENSE" "${dst}/"
+  [[ -f "${SCRIPT_DIR}/CHANGELOG.md" ]] && cp "${SCRIPT_DIR}/CHANGELOG.md" "${dst}/"
   cp -R "${SCRIPT_DIR}/skills" "${dst}/skills"
   [[ -d "${SCRIPT_DIR}/examples" ]] && cp -R "${SCRIPT_DIR}/examples" "${dst}/examples"
   [[ -d "${SCRIPT_DIR}/evals" ]] && cp -R "${SCRIPT_DIR}/evals" "${dst}/evals"
@@ -113,7 +118,7 @@ install_antigravity() {
 }
 
 uninstall_antigravity() {
-  local dst="${HOME}/.gemini/config/plugins/verified-planning"
+  local dst="${AGY_PLUGIN_DST}"
   local dst_real
   dst_real="$(resolve_dir "$dst")"
 
@@ -127,10 +132,27 @@ uninstall_antigravity() {
     echo "     Clone elsewhere or remove ${dst} manually if you really want to delete this repo."
     return 0
   fi
+
+  # Warn BEFORE dry-run early return, using strict "/" boundary check so sibling prefixes never collide!
+  if [[ -n "$dst_real" ]]; then
+    for other_link in "${CODEX_DIR}/skills/verified-planning" "${CLAUDE_DIR}/skills/verified-planning"; do
+      if [[ -L "$other_link" ]]; then
+        local other_real
+        other_real="$(resolve_dir "$other_link")"
+        if [[ -n "$other_real" && ("$other_real" == "$dst_real" || "$other_real" == "${dst_real}/"*) ]]; then
+          if [[ ("$other_link" == "${CODEX_DIR}/"* && $TARGET_CODEX -eq 0) || ("$other_link" == "${CLAUDE_DIR}/"* && $TARGET_CLAUDE -eq 0) ]]; then
+            echo "  -> Warning: ${other_link} symlinks into ${dst} and will become broken. Re-run with --copy or --uninstall --all."
+          fi
+        fi
+      fi
+    done
+  fi
+
   if [[ $DRY_RUN -eq 1 ]]; then
     echo "  -> [dry-run] Would remove ${dst}"
     return 0
   fi
+
   rm -rf "$dst"
   echo "  -> Removed ${dst}"
 }
@@ -145,7 +167,7 @@ install_skill_dir() {
     if [[ -L "$dst" ]]; then
       local link_target
       link_target="$(resolve_dir "$dst")"
-      if [[ "$link_target" == "$src_base" ]]; then
+      if [[ -n "$link_target" && "$link_target" == "$src_base" ]]; then
         echo "  -> Symlink already points to ${src_base}; skipping."
         return 0
       fi
@@ -198,6 +220,7 @@ merge_user_prompt_hook() {
   local config_file="$2"
   local hook_cmd="$3"
   local include_status="$4"
+  local include_matcher="$5"
   local node_bin
   node_bin="$(find_node)"
 
@@ -213,20 +236,32 @@ merge_user_prompt_hook() {
     return 0
   fi
 
-  "$node_bin" - "$config_file" "$hook_cmd" "$include_status" "$DRY_RUN" <<'NODE'
+  if ! "$node_bin" - "$config_file" "$hook_cmd" "$include_status" "$include_matcher" "$DRY_RUN" <<'NODE'
 const fs = require("node:fs");
 const path = require("node:path");
 
 const configFile = process.argv[2];
 const hookCmd = process.argv[3];
 const includeStatus = process.argv[4] === "1";
-const dryRun = process.argv[5] === "1";
+const includeMatcher = process.argv[5] === "1";
+const dryRun = process.argv[6] === "1";
 
 let data = {};
+let targetFile = configFile;
+let origMode = null;
+
 if (fs.existsSync(configFile)) {
-  const raw = fs.readFileSync(configFile, "utf8").trim();
+  // Preserve dotfiles-managed symlinks by resolving real target file & mode!
+  targetFile = fs.realpathSync(configFile);
+  origMode = fs.statSync(targetFile).mode;
+  const raw = fs.readFileSync(targetFile, "utf8").trim();
   if (raw) {
-    data = JSON.parse(raw);
+    try {
+      data = JSON.parse(raw);
+    } catch (err) {
+      console.error(`  -> Error: ${configFile} contains invalid JSON (${err.message}). Fix it manually before merging hooks.`);
+      process.exit(1);
+    }
   }
 }
 
@@ -234,11 +269,25 @@ if (!data || typeof data !== "object" || Array.isArray(data)) {
   console.error(`  -> Error: ${configFile} must contain a JSON object.`);
   process.exit(1);
 }
-if (!data.hooks || typeof data.hooks !== "object") data.hooks = {};
-if (!Array.isArray(data.hooks.UserPromptSubmit)) data.hooks.UserPromptSubmit = [];
+if (!data.hooks) {
+  data.hooks = {};
+} else if (Array.isArray(data.hooks) && data.hooks.length === 0) {
+  data.hooks = {};
+} else if (typeof data.hooks !== "object" || Array.isArray(data.hooks)) {
+  console.error(`  -> Error: ${configFile} "hooks" must be a JSON object.`);
+  process.exit(1);
+}
+if (data.hooks.UserPromptSubmit === undefined) {
+  data.hooks.UserPromptSubmit = [];
+} else if (!Array.isArray(data.hooks.UserPromptSubmit)) {
+  console.error(`  -> Error: ${configFile} "hooks.UserPromptSubmit" must be an array.`);
+  process.exit(1);
+}
 
 const alreadyRegistered = data.hooks.UserPromptSubmit.some((group) =>
-  Array.isArray(group?.hooks) &&
+  group &&
+  typeof group === "object" &&
+  Array.isArray(group.hooks) &&
   group.hooks.some((h) => String(h?.command || "").includes("verified-planning/scripts/hook.mjs"))
 );
 
@@ -256,13 +305,20 @@ if (includeStatus) {
   entry.statusMessage = "Check verified-planning trigger";
 }
 
-if (data.hooks.UserPromptSubmit.length === 0) {
-  data.hooks.UserPromptSubmit.push({ hooks: [entry] });
+const catchAllGroup = data.hooks.UserPromptSubmit.find(
+  (g) =>
+    g &&
+    typeof g === "object" &&
+    !Array.isArray(g) &&
+    (g.matcher === undefined || g.matcher === "" || g.matcher === "*") &&
+    Array.isArray(g.hooks)
+);
+
+if (catchAllGroup) {
+  catchAllGroup.hooks.push(entry);
 } else {
-  if (!Array.isArray(data.hooks.UserPromptSubmit[0].hooks)) {
-    data.hooks.UserPromptSubmit[0].hooks = [];
-  }
-  data.hooks.UserPromptSubmit[0].hooks.push(entry);
+  const newGroup = includeMatcher ? { matcher: "", hooks: [entry] } : { hooks: [entry] };
+  data.hooks.UserPromptSubmit.push(newGroup);
 }
 
 if (dryRun) {
@@ -270,10 +326,15 @@ if (dryRun) {
   process.exit(0);
 }
 
-fs.mkdirSync(path.dirname(configFile), { recursive: true });
-fs.writeFileSync(configFile, JSON.stringify(data, null, 2) + "\n", "utf8");
+fs.mkdirSync(path.dirname(targetFile), { recursive: true });
+const tmpFile = `${targetFile}.tmp.${process.pid}`;
+fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2) + "\n", origMode ? { encoding: "utf8", mode: origMode } : "utf8");
+fs.renameSync(tmpFile, targetFile);
 console.log(`  -> Registered UserPromptSubmit hook in ${configFile}`);
 NODE
+  then
+    HAD_ERROR=1
+  fi
 }
 
 remove_user_prompt_hook() {
@@ -283,6 +344,14 @@ remove_user_prompt_hook() {
   node_bin="$(find_node)"
 
   echo "[${label} Hooks] Uninstall target: ${config_file}"
+  if [[ $SKIP_HOOKS -eq 1 ]]; then
+    if [[ -f "$config_file" ]] && grep -q "verified-planning/scripts/hook.mjs" "$config_file" 2>/dev/null; then
+      echo "  -> Warning: skipped (--no-hooks), but ${config_file} still references verified-planning/scripts/hook.mjs (dangling hook)."
+    else
+      echo "  -> Skipped (--no-hooks)."
+    fi
+    return 0
+  fi
   if [[ ! -f "$config_file" ]]; then
     echo "  -> Config file not found; skipping."
     return 0
@@ -292,39 +361,50 @@ remove_user_prompt_hook() {
     return 0
   fi
 
-  "$node_bin" - "$config_file" "$DRY_RUN" <<'NODE'
+  if ! "$node_bin" - "$config_file" "$DRY_RUN" <<'NODE'
 const fs = require("node:fs");
 
 const configFile = process.argv[2];
 const dryRun = process.argv[3] === "1";
 
-const raw = fs.readFileSync(configFile, "utf8").trim();
+const targetFile = fs.realpathSync(configFile);
+const origMode = fs.statSync(targetFile).mode;
+const raw = fs.readFileSync(targetFile, "utf8").trim();
 if (!raw) {
   console.log(`  -> Empty config file; skipping.`);
   process.exit(0);
 }
 
-const data = JSON.parse(raw);
-if (!data?.hooks || !Array.isArray(data.hooks.UserPromptSubmit)) {
+let data;
+try {
+  data = JSON.parse(raw);
+} catch (err) {
+  console.error(`  -> Error: ${configFile} contains invalid JSON (${err.message}). Fix it manually.`);
+  process.exit(1);
+}
+
+if (!data || typeof data !== "object" || Array.isArray(data) || !data.hooks || typeof data.hooks !== "object" || Array.isArray(data.hooks) || !Array.isArray(data.hooks.UserPromptSubmit)) {
   console.log(`  -> No UserPromptSubmit hooks found; skipping.`);
   process.exit(0);
 }
 
 let removed = 0;
-data.hooks.UserPromptSubmit = data.hooks.UserPromptSubmit
-  .map((group) => {
-    if (!group || !Array.isArray(group.hooks)) return group;
-    const before = group.hooks.length;
-    const filtered = group.hooks.filter(
-      (h) => !String(h?.command || "").includes("verified-planning/scripts/hook.mjs")
-    );
-    removed += before - filtered.length;
-    return { ...group, hooks: filtered };
-  })
-  .filter((group) => !Array.isArray(group?.hooks) || group.hooks.length > 0);
-
-if (data.hooks.UserPromptSubmit.length === 0) {
-  delete data.hooks.UserPromptSubmit;
+const nextGroups = [];
+for (const group of data.hooks.UserPromptSubmit) {
+  if (!group || typeof group !== "object" || !Array.isArray(group.hooks)) {
+    nextGroups.push(group);
+    continue;
+  }
+  const before = group.hooks.length;
+  const filtered = group.hooks.filter(
+    (h) => !String(h?.command || "").includes("verified-planning/scripts/hook.mjs")
+  );
+  const delta = before - filtered.length;
+  removed += delta;
+  if (delta > 0 && filtered.length === 0) {
+    continue;
+  }
+  nextGroups.push(delta > 0 ? { ...group, hooks: filtered } : group);
 }
 
 if (removed === 0) {
@@ -332,28 +412,46 @@ if (removed === 0) {
   process.exit(0);
 }
 
+if (nextGroups.length === 0) {
+  delete data.hooks.UserPromptSubmit;
+} else {
+  data.hooks.UserPromptSubmit = nextGroups;
+}
+if (Object.keys(data.hooks).length === 0) {
+  delete data.hooks;
+}
+
 if (dryRun) {
   console.log(`  -> [dry-run] Would remove ${removed} verified-planning hook entry from ${configFile}`);
   process.exit(0);
 }
 
-fs.writeFileSync(configFile, JSON.stringify(data, null, 2) + "\n", "utf8");
+const tmpFile = `${targetFile}.tmp.${process.pid}`;
+fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2) + "\n", { encoding: "utf8", mode: origMode });
+fs.renameSync(tmpFile, targetFile);
 console.log(`  -> Removed ${removed} verified-planning hook entry from ${configFile}`);
 NODE
+  then
+    HAD_ERROR=1
+  fi
 }
 
 if [[ $UNINSTALL -eq 1 ]]; then
-  [[ $TARGET_ANTIGRAVITY -eq 1 ]] && uninstall_antigravity
+  # Uninstall Codex & Claude Code BEFORE Antigravity so a malformed JSON in one runtime never leaves broken symlinks in another!
   if [[ $TARGET_CODEX -eq 1 ]]; then
-    uninstall_skill_dir "Codex" "${HOME}/.codex/skills/verified-planning"
-    remove_user_prompt_hook "Codex" "${HOME}/.codex/hooks.json"
+    uninstall_skill_dir "Codex" "${CODEX_DIR}/skills/verified-planning"
+    remove_user_prompt_hook "Codex" "${CODEX_DIR}/hooks.json"
   fi
   if [[ $TARGET_CLAUDE -eq 1 ]]; then
-    uninstall_skill_dir "Claude Code" "${HOME}/.claude/skills/verified-planning"
-    remove_user_prompt_hook "Claude Code" "${HOME}/.claude/settings.json"
+    uninstall_skill_dir "Claude Code" "${CLAUDE_DIR}/skills/verified-planning"
+    remove_user_prompt_hook "Claude Code" "${CLAUDE_DIR}/settings.json"
   fi
+  [[ $TARGET_ANTIGRAVITY -eq 1 ]] && uninstall_antigravity
   echo ""
-  if [[ $DRY_RUN -eq 1 ]]; then
+  if [[ $HAD_ERROR -ne 0 ]]; then
+    echo "Uninstall finished with errors (see messages above)." >&2
+    exit 1
+  elif [[ $DRY_RUN -eq 1 ]]; then
     echo "Uninstall dry-run complete. No files were modified."
   else
     echo "Uninstall complete."
@@ -361,35 +459,42 @@ if [[ $UNINSTALL -eq 1 ]]; then
   exit 0
 fi
 
-# Resolve canonical skill source (if Antigravity installed to ~/.gemini/..., link Codex/Claude to it when copied)
+# Resolve canonical skill source consistently (including in --dry-run)
 EFFECTIVE_SKILL_SRC="$SKILL_SRC"
 if [[ $TARGET_ANTIGRAVITY -eq 1 ]]; then
   install_antigravity
-  if [[ $DRY_RUN -eq 0 && -d "${HOME}/.gemini/config/plugins/verified-planning/${SKILL_REL}" ]]; then
-    EFFECTIVE_SKILL_SRC="$(resolve_dir "${HOME}/.gemini/config/plugins/verified-planning/${SKILL_REL}")"
+  if [[ $DRY_RUN -eq 1 ]]; then
+    EFFECTIVE_SKILL_SRC="${AGY_PLUGIN_DST}/${SKILL_REL}"
+  elif [[ -d "${AGY_PLUGIN_DST}/${SKILL_REL}" ]]; then
+    EFFECTIVE_SKILL_SRC="$(resolve_dir "${AGY_PLUGIN_DST}/${SKILL_REL}")"
   fi
 fi
 
 if [[ $TARGET_CODEX -eq 1 ]]; then
-  install_skill_dir "Codex" "${HOME}/.codex/skills/verified-planning" "$EFFECTIVE_SKILL_SRC"
+  install_skill_dir "Codex" "${CODEX_DIR}/skills/verified-planning" "$EFFECTIVE_SKILL_SRC"
   merge_user_prompt_hook \
     "Codex" \
-    "${HOME}/.codex/hooks.json" \
-    'PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" node "$HOME/.codex/skills/verified-planning/scripts/hook.mjs"' \
-    "1"
-fi
-
-if [[ $TARGET_CLAUDE -eq 1 ]]; then
-  install_skill_dir "Claude Code" "${HOME}/.claude/skills/verified-planning" "$EFFECTIVE_SKILL_SRC"
-  merge_user_prompt_hook \
-    "Claude Code" \
-    "${HOME}/.claude/settings.json" \
-    'PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" node "$HOME/.claude/skills/verified-planning/scripts/hook.mjs"' \
+    "${CODEX_DIR}/hooks.json" \
+    'PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" node "${CODEX_HOME:-$HOME/.codex}/skills/verified-planning/scripts/hook.mjs"' \
+    "1" \
     "0"
 fi
 
+if [[ $TARGET_CLAUDE -eq 1 ]]; then
+  install_skill_dir "Claude Code" "${CLAUDE_DIR}/skills/verified-planning" "$EFFECTIVE_SKILL_SRC"
+  merge_user_prompt_hook \
+    "Claude Code" \
+    "${CLAUDE_DIR}/settings.json" \
+    'PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" node "$HOME/.claude/skills/verified-planning/scripts/hook.mjs"' \
+    "0" \
+    "1"
+fi
+
 echo ""
-if [[ $DRY_RUN -eq 1 ]]; then
+if [[ $HAD_ERROR -ne 0 ]]; then
+  echo "Install finished with errors (see messages above)." >&2
+  exit 1
+elif [[ $DRY_RUN -eq 1 ]]; then
   echo "Dry-run complete. No files were modified."
 else
   echo "Done! Verify your installation anytime with:"

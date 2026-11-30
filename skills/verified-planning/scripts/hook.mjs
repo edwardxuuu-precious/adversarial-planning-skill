@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Three-runtime auto-trigger hook for verified-planning (v1.4.0):
+ * Three-runtime auto-trigger hook for verified-planning (v1.5.0):
  *  - Google Antigravity (`PreInvocation`)
  *  - OpenAI Codex (`UserPromptSubmit`)
  *  - Claude Code (`UserPromptSubmit`)
@@ -8,11 +8,8 @@
  * Design guarantees:
  * - Zero external dependencies, <30ms execution, fails open ({}).
  * - Supports large payloads (up to 4MB stdin) via O(N) byte accounting + bounded classification window.
- * - Optional repo-level `.verified-planning.json` support (boosts project `deepTriggerKeywords` & hints `defaultSsotPath`).
- * - Pre-normalizes prompts: strips fenced code blocks, @[Quote] headers, blockquotes, @file refs, URLs, and neutral /goal|/plan prefixes,
- *   while suppressing non-planning slash/$skill commands.
- * - Antigravity: atomic wx-flag dedup per (conversationId, initialNumSteps, promptHash); short 20s TTL if initialNumSteps is omitted.
- * - Codex & Claude Code: strictly filters UserPromptSubmit only; no file dedup (fires once per user prompt).
+ * - Optional repo-level `.verified-planning.json` walk-up discovery via realpathSync (up to `.git` boundary, max 12 levels).
+ * - Clause-level Lite/Deep polarity evaluation so negated Lite/Deep or SaaS "Lite tier" mentions never invert tiers.
  */
 
 import { createHash } from "node:crypto";
@@ -24,7 +21,8 @@ import { fileURLToPath } from "node:url";
 
 const DEDUP_TTL_MS = 12 * 60 * 60 * 1000;
 const SHORT_DEDUP_TTL_MS = 20 * 1000;
-const MAX_STDIN_BYTES = 4 * 1024 * 1024; // 4MB safe cap for pasted legacy plans
+const MAX_STDIN_BYTES = 4 * 1024 * 1024;
+const MAX_CONFIG_WALK_DEPTH = 12;
 
 function resolveSkillPath() {
   const invoked =
@@ -39,23 +37,42 @@ function escapeRegex(s) {
 }
 
 /**
- * Load optional workspace `.verified-planning.json` cleanly (<1ms, fail-open).
+ * Walk upward from realpathSync(dir) (up to `.git` boundary or MAX_CONFIG_WALK_DEPTH) to load optional `.verified-planning.json`.
+ * Resolving symlinks first prevents missing real repo configs or escaping another repo's `.git` boundary!
  */
 export function loadWorkspaceConfig(dir) {
   if (!dir || typeof dir !== "string") return null;
   try {
-    const cfgPath = join(resolve(dir), ".verified-planning.json");
-    if (!existsSync(cfgPath)) return null;
-    const raw = readFileSync(cfgPath, "utf8");
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-    return parsed;
+    let cur = resolve(dir);
+    try {
+      cur = realpathSync(cur);
+    } catch {
+      // Directory might not exist; fail open cleanly below
+    }
+    for (let depth = 0; depth < MAX_CONFIG_WALK_DEPTH; depth++) {
+      const cfgPath = join(cur, ".verified-planning.json");
+      if (existsSync(cfgPath)) {
+        const raw = readFileSync(cfgPath, "utf8");
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          return parsed;
+        }
+        return null;
+      }
+      if (existsSync(join(cur, ".git"))) {
+        break;
+      }
+      const parent = dirname(cur);
+      if (parent === cur) break;
+      cur = parent;
+    }
+    return null;
   } catch {
     return null;
   }
 }
 
-// Slash & Codex $skill command classification (never hijack sibling skills, never false-match bare URL routes like /learn or /research)
+// Slash & Codex $skill command classification
 const SIBLING_SKILLS = "bro|ketchup|ketchup-video|unslop|deslop|tdd|how|why|teach|fix-ci|babysit|compact|schedule|browser|learn|boost|recall|reflect|sharpen|no-comments|thermos|interrogate|architect|arena|swarm|statechart|figure-it-out|grill-me|grill-with-docs|grilling|wayfinder|triage|wizard|handoff|plugin|orchestrate-projects|project-iteration-loop|project-ops-lessons|poteto-mode|product-discovery-loop|research|idea-canvas|to-spec|to-tickets|implement|implement-spec|local-knowledge|visualize|codebase-design|improve-codebase-architecture|diagnosing-bugs|domain-modeling|loop-me";
 const HYPHENATED_SIBLING_SKILLS = "ketchup-video|fix-ci|no-comments|figure-it-out|grill-me|grill-with-docs|orchestrate-projects|project-iteration-loop|project-ops-lessons|poteto-mode|product-discovery-loop|idea-canvas|to-spec|to-tickets|implement-spec|local-knowledge|codebase-design|improve-codebase-architecture|diagnosing-bugs|domain-modeling|loop-me";
 const NON_PLANNING_SLASH = new RegExp(`^` + "`?" + `[/$](?:${SIBLING_SKILLS})` + "`?" + `(?![a-zA-Z0-9_\\/-])`, "i");
@@ -65,9 +82,6 @@ const MID_PROMPT_SIBLING_HYPHEN = new RegExp(`(?:^|[\\s，,。；;（(\`])\\/(?:
 const NEUTRAL_SLASH_PREFIX = /^\/(?:goal|plan|teamwork)\b\s*/i;
 const FIGURE_IT_OUT_PHRASE = /^(?:please\s+)?figure\s+it\s+out\b/i;
 
-/**
- * Strip quoted/fenced context, @file mentions, and URLs so embedded text never falsely triggers planning.
- */
 export function normalizePrompt(rawPrompt) {
   let s = String(rawPrompt || "").trim();
   if (!s) return { text: "", suppressedSlash: false };
@@ -124,7 +138,9 @@ const SOFTWARE_FRAMEWORK_NEG = /(?:(?:前端|后端|测试|开源|UI|Web|JS|CSS|
 
 const PURE_GIT_NEG = /(?:(?:^|\s)git\s+(?:commit|push|pull|rebase|merge|cherry-pick|status|diff|checkout|stash)\b|\bmerge\s+conflict\b|\breopen\s+(?:pr|pull\s+request|issue)\s*#?\d*|\bpr\s*#\d+|帮我\s*(?:commit|提\s*pr|合代码))/i;
 const PURE_SCRIPT_OR_COMPONENT_NEG = /(?:(?:写(?:一?个)?|编写|实现).{0,18}(?:脚本|函数|单测|单元测试|组件|页面|工具|CLI|解析器|校验器)|\b(?:write|create|build|implement)\s+(?:an?\s+)?(?:\w+\s+){0,2}(?:unit\s+test|test\s+case|script|function|component|cli\s+tool|parser|linter|validator)\b)/i;
-const PURE_BUGFIX_NEG = /(?:修(?:一下|复)?\s*(?:这个|一下)?\s*(?:bug|报错|错误|异常|500|404|测试)|(?:fix|debug)\s+(?:this|the)\s+(?:bug|error|test|crash|build|issue)\b|改一下这(?:一行|个文件|个函数))/i;
+const PURE_BUGFIX_NEG = /(?:(?:修(?:一下|复)?|排查|定位|debug)\s*.{0,24}(?:bug|报错|错误|异常|401|403|404|500|测试|接口|代码)|(?:代码|接口|页面|登录|定时任务|测试).{0,14}(?:报错|报\s*(?:401|403|404|500)|错了|异常).{0,14}(?:修(?:一下|复)?|排查|debug|改一下)|(?:\bfix\b|\bdebug\b).{0,32}\b(?:bug|error|401|403|404|500|test|crash|build|issue|ci|endpoint)\b|\b(?:test|endpoint|api|ci|build|code)\b.{0,30}\b(?:401|403|404|500|fails?|errors?|crashes?)\b.{0,30}\b(?:fix|debug|investigate|troubleshoot)\b|改一下这(?:一行|个文件|个函数))/i;
+const EXPLICIT_PLAN_CONFLICT_OVERRIDE = /(?:冲突|推翻|重开|改前提|失效|走不通|行不通|框架|路线图|\b(?:re-?baseline|conflict|overturn|reopen\s+(?:the\s+)?plan|invalidates?)\b)/i;
+const DOMAIN_PLAN_API_NOUN = /(?:(?:价格|套餐|订阅|计费)?方案\s*(?:接口|api)|\b(?:pricing|billing|subscription|existing)\s+plan\s+(?:api|endpoint|route)\b)/i;
 
 const PURE_QA_CJK_NEG = /^(?:(?:请问|麻烦|请)?(?:帮我)?(?:查一下|查查|搜一下|确认一下|问一下|解释一下|解释下|翻译一下|翻译下|总结一下|总结下|概括一下|概述一下|什么是|什么意思|为什么会|怎么理解)|(?:请)?(?:帮我)?把.{0,36}(?:翻译成|翻译为|总结|概括|解释))/;
 const PURE_QA_EN_NEG = /^(?:(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:what\s+is|what\s+are|how\s+does|tell\s+me\s+how|explain(?:\s+how\s+to)?|translate|summarize|summarise|look\s+up|check\s+whether|check\s+if)\b)/i;
@@ -133,27 +149,35 @@ const QA_CHAINED_INTO_PLAN_CREATION = /(?:(?:然后|再|并|如果是的话就?|
 // 3. Contingency-SOP authoring guard (Mode 1, NOT Mode 2!)
 const CONTINGENCY_SOP_AUTHORING = /(?:(?:制定|做|写|设计|建)一?[份套个].{0,24}(?:如何|怎么|应对|处理|当.{0,12}时).{0,24}(?:(?<![a-zA-Z])sop(?![a-zA-Z])|框架|流程|预案)|\b(?:create|write|draft|build|design)\s+(?:an?\s+)?(?:sop|playbook|framework|runbook)\s+(?:for|on|to)\s+(?:handling|managing|resolving|dealing)\b)/i;
 
-// 4. Mode 2: Mid-flight conflict / re-baseline signals
+// 4. Mode 2: Mid-flight conflict / re-baseline signals (negative lookbehind on 要改 prevents 不要改 from matching!)
 const EXPLICIT_CONFLICT_REOPEN = /(?:重开冲突|冲突重开|局部重开|\bconflict\s+reopen\b|\bre-?baseline\b)/i;
 const CONFLICT_ANCHOR_CN = /(?:原(?:来|先|有|本)?|之前|目前|当前|现有|正在执行|原先定|这条)的?.{0,14}(?:框架|规划|计划|方案|清单|路线图?|任务|假设|前提|渠道|供应商)/;
 const CONFLICT_ANCHOR_EN = /\b(?:existing|current|active|our|original|the)\s+(?:[\w-]+\s+){0,3}(?:plan|roadmap|framework|sop|task\s+list|assumption|premise|phase\s*\d+)\b/i;
-const CONFLICT_VERB_CN = /(?:冲突|矛盾|推翻|翻车|失效|走不通|行不通|对不上|不成立|发现其实|实际是|重开|局部调整|纠偏|改前提|砍半|只剩一半|减半|砍了|缩水|禁了|封了|封禁|下架|退役|废弃|停产|否决|不批|错了|政策变了|前提变了|要改|得重做|得调整|得重新调整|报\s*(?:401|403|404|410|451)|被拒|无权限)/;
+const CONFLICT_VERB_CN = /(?:冲突|矛盾|推翻|翻车|失效|走不通|行不通|对不上|不成立|发现其实|实际是|重开|局部调整|纠偏|改前提|砍半|只剩一半|减半|砍了|缩水|禁了|封了|封禁|下架|退役|废弃|停产|否决|不批|错了|政策变了|前提变了|(?<!不|别|无需|无须|不必)要改|得重做|得调整|得重新调整|报\s*(?:401|403|404|410|451)|被拒|无权限)/;
 const CONFLICT_VERB_EN = /\b(?:contradict(?:s|ed)?|conflicts?\s+with|overturn(?:s|ed)?|re-?baseline|reopen\s+(?:the\s+)?(?:plan|framework|branch|module)|invalidates?\s+(?:phase|our|the|existing|active)|breaks?\s+(?:the|our)|blocks?\s+(?:the|our)|derails?|prohibited|banned|deprecated|won'?t\s+work|doesn'?t\s+work|no\s+longer\s+valid|returns?\s+(?:401|403|404|410|451)|permission\s+denied|access\s+denied)\b/i;
-const MIDFLIGHT_PHRASE = /(?:执行到一半|做到一半|中途发现|跑了一半|半路发现|实测推翻|复测发现|实测发现|测完发现|刚查到|刚确认|刚才发现|客户说.{0,16}(?:一半|砍|变|不)|老板刚否决|\bwe\s+just\s+learned\b|\bwait,\s+our\b|\bmid-?flight\b)/i;
+const STRONG_MIDFLIGHT_PHRASE = /(?:执行到一半|做到一半|中途发现|跑了一半|半路发现|实测推翻|复测发现|客户说.{0,16}(?:一半|砍|变|不)|老板刚否决|\bwe\s+just\s+learned\b|\bwait,\s+our\b|\bmid-?flight\b)/i;
+const WEAK_DISCOVERY_PHRASE = /(?:实测发现|测完发现|刚查到|刚确认|刚才发现)/;
 
 // 5. Mode 1: Framework / Plan / Roadmap / SOP / Task-list creation or overhaul
-const PLAN_NOUN_CN = /(?:(?:总|完整|架构|项目|业务|增长|运营|执行|治理|重构|迁移|升级|内容|合规|seo|geo)框架|(?:执行|项目|成长|增长|运营|季度|月度|年度|工作|上线|发布|推广|迁移|改造|合规|seo|geo|内容|产品|后端|前端)?(?:规划|计划)|(?:执行|技术|重构|增长|运营|项目|落地|应急|整改)方案|(?:任务|执行|待办|行动|排雷|检查|核查|验收|整改|合规|上线|落地|投放|草稿)清单|路线图|任务拆解|里程碑|标准作业流程|(?:操作|全流程|客服|应急|上线)?\s*(?<![a-zA-Z])sop(?![a-zA-Z]))/i;
+const PLAN_NOUN_CN = /(?:(?:总|完整|架构|项目|业务|增长|运营|执行|治理|重构|迁移|升级|内容|合规|seo|geo)框架|(?:执行|项目|成长|增长|运营|季度|月度|年度|工作|上线|发布|推广|迁移|改造|合规|seo|geo|内容|产品|后端|前端)?(?:规划|计划)|(?:执行|技术|重构|增长|运营|项目|落地|应急|整改|迁移|合规|架构|改造|升级)方案|(?:任务|执行|待办|行动|排雷|检查|核查|验收|整改|合规|上线|落地|投放|草稿)清单|路线图|任务拆解|里程碑|标准作业流程|(?:操作|全流程|客服|应急|上线)?\s*(?<![a-zA-Z])sop(?![a-zA-Z]))/i;
 const PLAN_NOUN_EN = /\b(?:(?:master|project|strategic|technical|seo|growth|architecture|operational)\s+framework|roadmap|(?:master|action|project|execution|migration|implementation|rollout|sprint|refactor(?:ing)?|work|growth|launch|release|seo|content|cutover|remediation|upgrade|phased|quarterly|annual|\d+-day|q[1-4]|existing|current)\s+plan|(?:seo|growth|rollout|migration|go-to-market)\s+strategy|(?:action\s+|launch\s+|release\s+|qa\s+)?checklist|task\s+list|blueprint|playbook|runbook|end-to-end\s+sop|\bsop\b)\b/i;
-const PLAN_ACTION_CN = /(?:(?:做|建|写|出|列|整理|排)(?:一?[个份套张]|出)|建立|设计|制定|规划|梳理|拆解|搭建|重构|重写|重做|更新|完善|盘一遍|调整|修改|来一份|给一份|要一份)/;
+const PLAN_ACTION_CN = /(?:(?:做|建|写|出|列|整理|排)(?:一?[个份套张次]|出)|(?:直接|帮我|给我|请|走\s*deep\s*)做|建立|设计|制定|规划|梳理|拆解|搭建|重构|重写|重做|更新|完善|盘一遍|调整|修改|来一份|给一份|要一份)/i;
 const PLAN_ACTION_EN = /\b(?:build|create|design|draft|write|make|outline|structure|map\s+out|put\s+together|lay\s+out|break\s+down|overhaul|revise|restructure|consolidate|update|plan\s+out|need\s+(?:a|an)|help\s+(?:me|us))\b/i;
 const COLLOQUIAL_PLAN_CN = /(?:规划一下|排个|拆一下|分阶段).{0,24}(?:怎么做|几个阶段|30\s*天|60\s*天|90\s*天|下季度|排期|里程碑|步骤|工作)/;
 const COLLOQUIAL_PLAN_EN = /\bplan\s+out\b.{0,40}\b(?:step\s+by\s+step|phased|roadmap|milestones?)\b/i;
-const FORCED_LITE_DRAFT_CN = /(?:走|按|用)\s*lite.{0,45}(?:草稿|清单|方案|计划|迁移)/i;
+const FORCED_LITE_DRAFT_CN = /(?<!(?:不|别|不要|不用|别用|无需|切勿|禁止|不能))(?:走|按|用)\s*lite(?![a-zA-Z0-9_-])(?!\s*(?:版|sdk|db)).{0,45}(?:草稿|清单|方案|计划|迁移)/i;
+const FORCED_LITE_DRAFT_EN = /(?<!\b(?:don'?t|do\s+not|never|not|no|avoid|skip)\s+)(?:\b(?:quick|rough)\s+lite\s+(?:draft|outline|plan|checklist)\b|\bin\s+lite\s+mode\b.{0,45}\b(?:draft|outline|plan|checklist)\b)/i;
 
-// 6. Tier hints (strictly aligned with SKILL.md Section 2)
-const DEEP_RISK_HINT = /(?:总框架|完整框架|专家级|深度核验|多轮对抗|唯一真源|\bssot\b|(?:走|按|用|升至)\s*deep\b|\bdeep\s+(?:tier|mode|plan|framework)\b|受限行业|受限品|合规|封号|违禁|限流|广告审核|私信引流|补剂|保健品|膳食营养|功效宣称|\bfda\b|专利|政策|大迁移|生产迁移|线上迁移|数据库迁移|生产环境|法律|隐私|金融|财务|支付|资金|算法|长期路线图|多月|\bmaster\s+framework\b|\bend-to-end\s+sop\b|\bmigration\s+plan\b|\bprod(?:uction)?\s+migration\b|\bcompliance\b|\bpolicy\b|\bban\b|\bregulated\b|\bsupplements?\b|\bhealth\s+claims?\b|\bmedical\s+claims?\b|\brestricted\s+category\b|\blegal\b|\bprivacy\b|\bgdpr\b|\bhipaa\b|\bpci\b|\bpatent\b|\bfinanc(?:e|ial)\b|\bpayment\b|\balgorithm\b)/i;
-const EXPLICIT_LITE_FORCE = /(?:(?:走|按|用)\s*lite|\blite\s+(?:plan|mode|tier|pass|verified-planning)\b|\b(?:use|run|in|with)\s+(?:a\s+)?lite\b)/i;
-const LITE_HINT = /(?:走\s*lite|按\s*lite|用\s*lite|轻量|简单列|快速列|本周|单模块|临时清单|\bquick\s+list\b|\blite\s+(?:plan|pass|mode|verified-planning)\b|\blightweight\b|\bsprint\s+plan\b|\bthis\s+week\b|\bsingle[- ]module\b)/i;
+// 6. Clause-level Tier hints (strictly aligned with SKILL.md Section 2)
+const DEEP_RISK_NON_KEYWORD = /(?:总框架|完整框架|专家级|深度核验|多轮对抗|唯一真源|\bssot\b|受限行业|受限品|合规|封号|违禁|限流|广告审核|私信引流|补剂|保健品|膳食营养|功效宣称|\bfda\b|专利|政策|大迁移|生产迁移|线上迁移|数据库迁移|生产环境|法律|隐私|金融|财务|支付|资金|算法|长期路线图|多月|\bmaster\s+framework\b|\bend-to-end\s+sop\b|\bmigration\s+plan\b|\bprod(?:uction)?\s+migration\b|\bcompliance\b|\bpolicy\b|\bban\b|\bregulated\b|\bsupplements?\b|\bhealth\s+claims?\b|\bmedical\s+claims?\b|\brestricted\s+category\b|\blegal\b|\bprivacy\b|\bgdpr\b|\bhipaa\b|\bpci\b|\bpatent\b|\bfinanc(?:e|ial)\b|\bpayment\b|\balgorithm\b)/i;
+const EXPLICIT_DEEP_CLAUSE = /(?:(?:走|按|用|升至)\s*deep(?![a-zA-Z0-9_-])|\bdeep\s+(?:tier|mode|plan|framework|payment|compliance|migration)\b)/i;
+const DEEP_NEGATED_CLAUSE = /(?:(?:不要|别|不用|别用|无需|不必|不|禁止|不能|切勿)\s*(?:给我\s*)?(?:走|按|用)?\s*deep(?![a-zA-Z0-9_-])|\b(?:don'?t|do\s+not|never|no|not|avoid|skip)\s+(?:(?:want|use|run|give\s+me|go\s+with)\s+)?(?:a\s+)?deep(?![a-zA-Z0-9_-]))/i;
+
+// Exclude SaaS/product "Lite" collocations (e.g., "Lite 版数据库", "Lite plan billing", "Lite tier billing", "customers in Lite tier")
+const PRODUCT_LITE_COLLOCATION = /(?:lite\s*(?:版|sdk|db|database|edition|plan\s+billing|tier\s+(?:billing|users?|customers?|accounts?|plans?))|\b(?:customers?|users?|accounts?|tenants?)\s+(?:on|in)\s+(?:the\s+)?lite\s+(?:tier|plan)\b|\bmove\s+.{0,36}\bwith\s+lite\s+plan\b)/i;
+const LITE_NEGATED_CLAUSE = /(?:(?:不要|别|不用|别用|无需|不必|不|禁止|不能|严禁|切勿)\s*(?:给我\s*|想要\s*)?(?:走|按|用)?\s*lite(?![a-zA-Z0-9_-])|\b(?:don'?t|do\s+not|never|no|not|without|instead\s+of|avoid|skip)\s+(?:(?:want|give\s+me|use|run|do|make|need|produce|create|draft|go\s+with)\s+)?(?:(?:a|an|the)\s+)?lite(?![a-zA-Z0-9_-]))/i;
+const EXPLICIT_LITE_FORCE_CLAUSE = /(?:(?:走|按|用)\s*lite(?![a-zA-Z0-9_-])|\blite\s+(?:plan|mode|tier|pass|draft|outline|verified-planning)\b|\b(?:use|run|in|with)\s+(?:a\s+)?lite(?![a-zA-Z0-9_-]))/i;
+const LITE_HINT_CLAUSE = /(?:(?:走|按|用)\s*lite(?![a-zA-Z0-9_-])|轻量|简单列|快速列|本周|单模块|临时清单|\bquick\s+(?:list|lite)\b|\blite\s+(?:plan|pass|mode|draft|outline|sprint\s+plan|refactor\s+plan|verified-planning)\b|\blightweight\b|\bsprint\s+plan\b|\bthis\s+week\b|\bsingle[- ]module\b)/i;
 
 function isPlanNoun(s) {
   return PLAN_NOUN_CN.test(s) || PLAN_NOUN_EN.test(s);
@@ -170,10 +194,12 @@ function isMasterMigrationOrFramework(s) {
 function isConflictReopen(s) {
   if (CONTINGENCY_SOP_AUTHORING.test(s)) return false;
   if (EXPLICIT_CONFLICT_REOPEN.test(s)) return true;
+  if (DOMAIN_PLAN_API_NOUN.test(s) && PURE_BUGFIX_NEG.test(s) && !EXPLICIT_PLAN_CONFLICT_OVERRIDE.test(s)) return false;
   const hasAnchor = CONFLICT_ANCHOR_CN.test(s) || CONFLICT_ANCHOR_EN.test(s);
   const hasVerb = CONFLICT_VERB_CN.test(s) || CONFLICT_VERB_EN.test(s);
   if (hasAnchor && hasVerb) return true;
-  if (MIDFLIGHT_PHRASE.test(s) && (hasVerb || isPlanNoun(s))) return true;
+  if (STRONG_MIDFLIGHT_PHRASE.test(s) && (hasVerb || isPlanNoun(s))) return true;
+  if (WEAK_DISCOVERY_PHRASE.test(s) && hasVerb && (hasAnchor || isPlanNoun(s))) return true;
   return false;
 }
 
@@ -181,20 +207,57 @@ function matchesProjectDeepKeyword(s, config) {
   const list = Array.isArray(config?.deepTriggerKeywords) ? config.deepTriggerKeywords : [];
   for (const kw of list) {
     if (typeof kw !== "string" || kw.trim().length < 2) continue;
-    const esc = escapeRegex(kw.trim());
-    const re = /^[a-zA-Z0-9_.-]+$/.test(kw.trim())
-      ? new RegExp(`(?<![a-zA-Z0-9_])${esc}(?![a-zA-Z0-9_])`, "i")
-      : new RegExp(esc, "i");
-    if (re.test(s)) return kw.trim();
+    const trimmed = kw.trim();
+    const esc = escapeRegex(trimmed);
+    const startBound = /^[a-zA-Z0-9_]/.test(trimmed) ? "(?<![a-zA-Z0-9_])" : "";
+    const endBound = /[a-zA-Z0-9_]$/.test(trimmed) ? "(?![a-zA-Z0-9_])" : "";
+    const re = new RegExp(`${startBound}${esc}${endBound}`, "i");
+    if (re.test(s)) return trimmed;
   }
   return null;
 }
 
-function pickMode1TierHint(s, config = null) {
+/**
+ * Evaluate Lite/Deep cues clause-by-clause so:
+ *  - "别用 Lite 版 SDK，帮我走 lite 出个本周单模块任务清单" -> Lite (product negation in clause 1 doesn't kill clause 2!)
+ *  - "No lite mode — build a full payment compliance roadmap" -> Deep (negated Lite doesn't trigger Forced-Lite!)
+ *  - "不用走 deep，就用 lite 帮我列个本周单模块重构清单" -> Lite (negated Deep doesn't force Deep!)
+ *  - "Move checkout with Lite plan billing to Enterprise" -> Deep (domain SaaS Lite plan isn't Forced-Lite!)
+ */
+function analyzeTierClauses(s, config = null) {
+  const clauses = s.split(/[,，。；;—\n]+/).map((c) => c.trim()).filter(Boolean);
+  let explicitDeep = false;
+  let explicitLiteForce = false;
+  let anyLiteHint = false;
+
+  for (const rawClause of clauses) {
+    // Strip SaaS/product "Lite ..." collocations before inspecting tier directives
+    const clause = rawClause.replace(new RegExp(PRODUCT_LITE_COLLOCATION.source, "gi"), " ");
+    const deepNeg = DEEP_NEGATED_CLAUSE.test(clause);
+    const liteNeg = LITE_NEGATED_CLAUSE.test(clause);
+
+    if (!deepNeg && EXPLICIT_DEEP_CLAUSE.test(clause)) {
+      explicitDeep = true;
+    }
+    if (!liteNeg && EXPLICIT_LITE_FORCE_CLAUSE.test(clause)) {
+      explicitLiteForce = true;
+    }
+    if (!liteNeg && LITE_HINT_CLAUSE.test(clause)) {
+      anyLiteHint = true;
+    }
+  }
+
   const projectDeepHit = matchesProjectDeepKeyword(s, config);
-  const hasDeep = DEEP_RISK_HINT.test(s) || Boolean(projectDeepHit);
-  const hasLite = LITE_HINT.test(s);
-  const forcedLite = EXPLICIT_LITE_FORCE.test(s);
+  const domainDeepRisk = DEEP_RISK_NON_KEYWORD.test(s);
+  const hasDeep = explicitDeep || domainDeepRisk || Boolean(projectDeepHit);
+  const forcedLite = explicitLiteForce && !explicitDeep;
+  const hasLite = (anyLiteHint || forcedLite) && !explicitDeep;
+
+  return { hasDeep, projectDeepHit, forcedLite, hasLite };
+}
+
+function pickMode1TierHint(s, config = null) {
+  const { hasDeep, projectDeepHit, forcedLite, hasLite } = analyzeTierClauses(s, config);
   if (hasDeep && forcedLite) {
     return "Deep risk detected while Lite requested — escalate to Deep OR require DRAFT / UNVERIFIED banner";
   }
@@ -269,7 +332,13 @@ export function classifyPrompt(rawPrompt, config = null) {
   }
 
   // 5. Pure git / merge conflict / standalone script / component / software framework / bugfix
-  if (PURE_GIT_NEG.test(prompt)) {
+  const hasExplicitPlanCreation =
+    (isPlanNoun(prompt) && isPlanAction(prompt)) ||
+    COLLOQUIAL_PLAN_CN.test(prompt) ||
+    COLLOQUIAL_PLAN_EN.test(prompt) ||
+    isMasterMigrationOrFramework(prompt);
+
+  if (PURE_GIT_NEG.test(prompt) && !hasExplicitPlanCreation) {
     return { matched: false, reason: "pure_code_or_git" };
   }
   if (SOFTWARE_FRAMEWORK_NEG.test(prompt) && !isMasterMigrationOrFramework(prompt)) {
@@ -278,7 +347,18 @@ export function classifyPrompt(rawPrompt, config = null) {
   if (PURE_SCRIPT_OR_COMPONENT_NEG.test(prompt) && !isMasterMigrationOrFramework(prompt)) {
     return { matched: false, reason: "pure_code_or_git" };
   }
-  if (PURE_BUGFIX_NEG.test(prompt) && !isPlanNoun(prompt)) {
+  const promptNoDomainApi = prompt.replace(new RegExp(DOMAIN_PLAN_API_NOUN.source, "gi"), " ");
+  const hasRealPlanOutsideApi =
+    (isPlanNoun(promptNoDomainApi) && isPlanAction(promptNoDomainApi)) ||
+    COLLOQUIAL_PLAN_CN.test(promptNoDomainApi) ||
+    COLLOQUIAL_PLAN_EN.test(promptNoDomainApi) ||
+    isMasterMigrationOrFramework(promptNoDomainApi);
+  if (
+    PURE_BUGFIX_NEG.test(prompt) &&
+    !EXPLICIT_PLAN_CONFLICT_OVERRIDE.test(prompt) &&
+    !hasRealPlanOutsideApi &&
+    !isPlanNoun(promptNoDomainApi)
+  ) {
     return { matched: false, reason: "pure_bugfix" };
   }
 
@@ -293,11 +373,11 @@ export function classifyPrompt(rawPrompt, config = null) {
   }
 
   // 7. Mode 1: Framework / Plan / Roadmap / SOP / Task-list creation or overhaul
+  const hasPositiveLiteDraft =
+    FORCED_LITE_DRAFT_CN.test(prompt) || FORCED_LITE_DRAFT_EN.test(prompt);
   if (
-    (isPlanNoun(prompt) && isPlanAction(prompt)) ||
-    COLLOQUIAL_PLAN_CN.test(prompt) ||
-    COLLOQUIAL_PLAN_EN.test(prompt) ||
-    FORCED_LITE_DRAFT_CN.test(prompt)
+    hasExplicitPlanCreation ||
+    (hasPositiveLiteDraft && analyzeTierClauses(prompt, config).forcedLite)
   ) {
     return {
       matched: true,
@@ -316,9 +396,6 @@ function parseStepNumber(v) {
   return null;
 }
 
-/**
- * Atomic, race-free Antigravity PreInvocation dedup using wx exclusive creation.
- */
 export async function shouldSkipDuplicateAgy(conversationId, initialNumSteps, prompt, baseDir = join(tmpdir(), "verified-planning-hook-dedup")) {
   if (process.env.VERIFIED_PLANNING_HOOK_DEDUP === "off") return false;
   if (!conversationId) return false;
@@ -374,19 +451,21 @@ export async function shouldSkipDuplicateAgy(conversationId, initialNumSteps, pr
 }
 
 function buildReminder(result, skillPath, config = null) {
+  const validatorPath = join(dirname(skillPath), "scripts", "validate_plan.mjs");
+  const hintedTier = result.tierHint.startsWith("Deep") ? "deep" : result.tierHint.startsWith("Lite") ? "lite" : "standard";
   let modeGuidance;
   if (result.mode.startsWith("Mode 2")) {
     modeGuidance =
-      "Load references/conflict-reopen.md, freeze only the impacted branch, verify the new fact, classify Level 1/2/3 blast radius, log L3, run 4-place sweep + scripts/validate_plan.mjs --workspace . --sweep-l3, and report a 4-line Delta brief.";
+      `Load references/conflict-reopen.md, freeze only the impacted branch, verify the new fact, classify Level 1/2/3 blast radius, log L3, run 4-place sweep + \`node "${validatorPath}" <plan.md> --tier <ssot_doc_tier> --workspace . --sweep-l3\`, and report a 4-line Delta brief.`;
   } else if (result.tierHint.includes("DRAFT / UNVERIFIED")) {
     modeGuidance =
-      "Honor the user's Lite override ONLY via Guardrail 4 (Forced-Lite Fast-Path): place the top 'DRAFT / UNVERIFIED' banner, stay chat-only (do NOT overwrite SSOT, supersede legacy plans, edit AGENTS/GEMINI.md, or sync any tracker), list unverified assumptions & risk flags, and note that Deep verification is required before live execution (if user insists on saving a draft file, run scripts/validate_plan.mjs --tier lite).";
+      `Honor the user's Lite override ONLY via Guardrail 4 (Forced-Lite Fast-Path): place the top 'DRAFT / UNVERIFIED' banner, stay chat-only (do NOT overwrite SSOT, supersede legacy plans, edit AGENTS/GEMINI/CLAUDE.md, or sync any tracker), list unverified assumptions & risk flags, and note that Deep verification is required before live execution (if user insists on saving a draft file, run \`node "${validatorPath}" <draft.md> --tier lite\`).`;
   } else if (result.tierHint.startsWith("Lite (")) {
     modeGuidance =
-      "Verify all 4 Lite criteria in Stage 0 (escalate immediately if any fails), declare tier in 1 line, run targeted primary check + lightweight feasibility/policy check (skip Gate 2 unless hidden risk surfaces), and run scripts/validate_plan.mjs --tier lite if saving a file.";
+      `Verify all 4 Lite criteria in Stage 0 (escalate immediately if any fails), declare tier in 1 line, run targeted primary check + lightweight feasibility/policy check (skip Gate 2 unless hidden risk surfaces), and run \`node "${validatorPath}" <plan.md> --tier lite\` if saving a file.`;
   } else {
     modeGuidance =
-      "Declare tier (Lite/Standard/Deep) in 1 line after Stage 0 probe, run four-track search + context-isolated red-team per tier, pass Human Gate 2 before full task expansion, and run scripts/validate_plan.mjs --workspace . on the final SSOT doc.";
+      `Declare tier (Lite/Standard/Deep) in 1 line after Stage 0 probe, run four-track search + context-isolated red-team per tier, pass Human Gate 2 before full task expansion, and run \`node "${validatorPath}" <plan.md> --tier ${hintedTier} --workspace .\` on the final SSOT doc.`;
   }
 
   const lines = [
@@ -400,8 +479,9 @@ function buildReminder(result, skillPath, config = null) {
     if (typeof config.defaultSsotPath === "string" && config.defaultSsotPath.trim()) {
       hints.push(`defaultSsotPath=${config.defaultSsotPath.trim()}`);
     }
-    if (config.tracker?.boardId) {
-      hints.push(`tracker=${config.tracker.type || "board"}:${config.tracker.boardId}`);
+    if (config.tracker && typeof config.tracker === "object" && typeof config.tracker.boardId === "string" && config.tracker.boardId.trim()) {
+      const trackerType = typeof config.tracker.type === "string" && config.tracker.type.trim() ? config.tracker.type.trim() : "board";
+      hints.push(`tracker=${trackerType}:${config.tracker.boardId.trim()}`);
     }
     if (typeof config.traceLogPath === "string" && config.traceLogPath.trim()) {
       hints.push(`traceLogPath=${config.traceLogPath.trim()}`);
@@ -445,7 +525,6 @@ async function main() {
     if (payload.hookEventName !== "PreInvocation") emit({});
     if (typeof payload.invocationNum === "number" && payload.invocationNum > 0) emit({});
   } else {
-    // Codex & Claude Code: strictly ignore non-UserPromptSubmit events (e.g. SessionStart, PreToolUse, Stop)
     if (payload.hook_event_name && payload.hook_event_name !== "UserPromptSubmit") emit({});
   }
 
@@ -473,7 +552,6 @@ async function main() {
   if (isAgy) {
     emit({ injectSteps: [{ systemMessage: { systemMessage: text } }] });
   } else {
-    // Compatible with both OpenAI Codex and Claude Code UserPromptSubmit JSON hook protocol
     emit({
       hookSpecificOutput: {
         hookEventName: payload.hook_event_name || "UserPromptSubmit",

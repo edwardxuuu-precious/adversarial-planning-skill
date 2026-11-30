@@ -3,7 +3,7 @@
 > **Tier & Escalation**: Deep (production payment migration + webhook idempotency red line) | **Isolation**: subagent (3 roles, converged in Round 2)
 > **Observation Date**: 2026-11-30 | **Canonical SSOT**: `examples/sample-deep-plan.md` (supersedes: none)
 > **Resolved Gate 2 Decisions**: Keep legacy read-only invoice endpoints during 30-day dual-run; cut custom retry broker in favor of PostgreSQL transactional outbox.
-> **Tracker Sync**: not_bound
+> **Tracker Sync**: synced (2026-11-30, board: `billing-migration-2026`)
 
 ---
 

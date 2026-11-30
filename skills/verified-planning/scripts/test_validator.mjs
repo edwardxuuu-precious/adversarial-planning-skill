@@ -6,12 +6,16 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   extractL3BannedTokens,
+  extractMarkdownLinkTargets,
+  hasTopDraftBanner,
+  hasTopSupersededOrDraftBanner,
+  hasValidCalendarDate,
   parseCliArgs,
   splitTableRow,
   stripFencedCodeBlocks,
@@ -454,8 +458,9 @@ const rStruckDoneBypass = validatePlanContent(
 assert.equal(rStruckDoneBypass.ok, false, "R5-8 struck-through ~~done~~ MUST FAIL VAGUE_ACCEPTANCE_CELL");
 assert.ok(rStruckDoneBypass.errors.some((e) => e.includes("VAGUE_ACCEPTANCE_CELL")));
 
-// 24. R6-1, R6-2, R6-4 regressions!
-// R6-1: Self-contained 4-Phase multi-table Deep doc (including a Phase 2 heading with "复测" & adopt/iterate/reject row) must validate ALL 4 tables & catch 'done' injected into Phase 2!
+// 24. R6-1, R6-2, R6-4 + Round A M4 regressions!
+// R6-1: Self-contained 4-Phase multi-table Deep doc must validate ALL 4 tables & catch 'done' injected into Phase 2;
+// Round A M4: deleting Section E while keeping "adopt/iterate/reject" inside a Phase 2 task cell MUST FAIL!
 const multiPhaseDeepDoc = makeValidPlan({
   tasks: `### Phase 0：Immediate Fixes
 | 排序 / 编号 | 具体任务 | 具体目标 | 分工 | 硬核验标准（DoD） |
@@ -479,7 +484,6 @@ const multiPhaseDeepDoc = makeValidPlan({
 | 排序 / 编号 | 具体任务 | 具体目标 | 分工 | 硬核验标准（DoD） |
 | :--- | :--- | :--- | :--- | :--- |
 | **#7 · P3-1** | Run Day-30 final benchmark | Decide scale-up | **Agent + Owner** | Output benchmarks/day30/REPORT.md with >=6/8 targets met |`,
-  l4Section: "",
 });
 const rMultiPhase = validatePlanContent(multiPhaseDeepDoc, "deep");
 assert.equal(rMultiPhase.ok, true, `R6-1 4-Phase Deep doc must pass, got: ${JSON.stringify(rMultiPhase.errors)}`);
@@ -487,6 +491,12 @@ assert.equal(rMultiPhase.stats.numberedTaskRows, 7, `R6-1 must validate ALL 7 ta
 assert.equal(rMultiPhase.stats.validTaskTableCount, 4, `R6-1 must validate ALL 4 phase task tables, got ${rMultiPhase.stats.validTaskTableCount}`);
 const tamperedMulti = multiPhaseDeepDoc.replace("Top-10 SERP format checked; HTTP 200 & Linter 0 violations", "done");
 assert.equal(validatePlanContent(tamperedMulti, "deep").ok, false, "R6-1 injecting 'done' into Phase 2 #6 MUST FAIL");
+
+// Round A M4: Task row mentioning adopt/iterate/reject MUST NOT bypass missing Section E!
+const multiNoSecE = multiPhaseDeepDoc.replace(/## 5\. L4 Causal Verification[\s\S]*$/, "");
+const rMultiNoSecE = validatePlanContent(multiNoSecE, "deep");
+assert.equal(rMultiNoSecE.ok, false, "Round A M4: task cell with adopt/iterate/reject MUST NOT satisfy missing Section E");
+assert.ok(rMultiNoSecE.errors.some((e) => e.includes("MISSING_L4_DECISION_RULE")));
 
 // R6-1: Task table with Evidence col & L1-1 IDs passes; Section E table with L4-1 IDs passes!
 const rTaskEvidenceCol = validatePlanContent(
@@ -700,19 +710,20 @@ try {
   const cliWsPass = runCli(["--tier", "deep", "--workspace", wsDir, "--strict-workspace", "--sweep-l3", wsPlanPath]);
   assert.equal(cliWsPass.status, 0, `v1.4.0 cleaned workspace must PASS, got: ${cliWsPass.stdout}`);
 
-  // 30. v1.4.0 --check-trace audit trail verification
+  // 30. v1.4.0 + v1.5.0 --check-trace audit trail verification & anti-bypass regressions
   const goodTrace = join(wsDir, "trace-good.jsonl");
   writeFileSync(
     goodTrace,
     [
-      JSON.stringify({ ts: "2026-11-30T10:00:00Z", stage: "stage1", actor: "coordinator", action: "negative_search", verdict: "confirmed_l1" }),
-      JSON.stringify({ ts: "2026-11-30T10:05:00Z", stage: "stage3", actor: "fact_policy_hunter", action: "challenge_F1", verdict: "overturn_to_l3" }),
-      JSON.stringify({ ts: "2026-11-30T10:10:00Z", stage: "gate2", actor: "human", action: "approve_skeleton", verdict: "approved" }),
+      JSON.stringify({ ts: "2026-11-30T10:00:00Z", stage: "stage1", actor: "coordinator", action: "negative_search", verdict: "confirmed_l1", evidence: "https://docs.example.com/webhooks" }),
+      JSON.stringify({ ts: "2026-11-30T10:05:00Z", stage: "stage3", actor: "fact_policy_hunter", action: "challenge_F1", verdict: "flagged_fatal", evidence: "https://docs.example.com/deprecations" }),
+      JSON.stringify({ ts: "2026-11-30T10:06:00Z", stage: "stage3", actor: "reality_feasibility_breaker", action: "challenge_R1", verdict: "flagged_major", evidence: "src/handler.ts:42" }),
+      JSON.stringify({ ts: "2026-11-30T10:10:00Z", stage: "gate2", actor: "human", action: "approve_skeleton", verdict: "approved", evidence: "Gate 2 option (a)" }),
     ].join("\n") + "\n",
     "utf8"
   );
   const cliTraceOk = runCli(["--tier", "deep", "--check-trace", goodTrace, wsPlanPath]);
-  assert.equal(cliTraceOk.status, 0, `v1.4.0 valid Deep trace must PASS, got: ${cliTraceOk.stdout}`);
+  assert.equal(cliTraceOk.status, 0, `v1.5.0 valid Deep trace must PASS, got: ${cliTraceOk.stdout}`);
 
   const badTrace = join(wsDir, "trace-bad.jsonl");
   writeFileSync(
@@ -721,14 +732,371 @@ try {
     "utf8"
   );
   const cliTraceFail = runCli(["--tier", "deep", "--check-trace", badTrace, wsPlanPath]);
-  assert.equal(cliTraceFail.status, 1, "v1.4.0 Deep trace missing stage1 negative search, stage3 critic & gate2 MUST FAIL");
+  assert.equal(cliTraceFail.status, 1, "v1.5.0 Deep trace missing stage1 negative search, stage3 critic & gate2 MUST FAIL");
   const trJson = JSON.parse(cliTraceFail.stdout);
   assert.ok(trJson.errors.some((e) => e.includes("TRACE_MISSING_STAGE1_DISCONFIRMATION")));
   assert.ok(trJson.errors.some((e) => e.includes("TRACE_MISSING_STAGE3_CRITIC")));
   assert.ok(trJson.errors.some((e) => e.includes("TRACE_MISSING_GATE2_APPROVAL")));
+
+  // 31. v1.5.0 Round A Adversary #1 & #2 bypass closures (Suites 31-35)
+  // 31a. Trace bypasses: 1-line triple-stuffing, unapproved/skipped verdicts, coordinator self-approval, bogus date, reversed order, EISDIR dir
+  const stuffedTrace = join(wsDir, "trace-stuffed.jsonl");
+  writeFileSync(
+    stuffedTrace,
+    JSON.stringify({ ts: "2026-11-30T10:00:00Z", stage: "stage1 stage3 gate2", actor: "fact_policy_hunter", action: "probe", verdict: "approved", evidence: "fake" }) + "\n",
+    "utf8"
+  );
+  assert.equal(runCli(["--tier", "deep", "--check-trace", stuffedTrace, wsPlanPath]).status, 1, "1-line triple-stuffed trace MUST FAIL");
+
+  const negatedTrace = join(wsDir, "trace-negated.jsonl");
+  writeFileSync(
+    negatedTrace,
+    [
+      JSON.stringify({ ts: "2099-99-99T10:00:00Z", stage: "stage1", actor: "coordinator", action: "ban", verdict: "skipped", evidence: "none" }),
+      JSON.stringify({ ts: "2026-11-30T11:00:00Z", stage: "stage3", actor: "coordinator", action: "self_review", verdict: "skipped", evidence: "none" }),
+      JSON.stringify({ ts: "2026-11-30T12:00:00Z", stage: "gate2", actor: "coordinator", action: "auto", verdict: "unapproved", evidence: "none" }),
+    ].join("\n") + "\n",
+    "utf8"
+  );
+  const rNegTrace = runCli(["--tier", "deep", "--check-trace", negatedTrace, wsPlanPath]);
+  assert.equal(rNegTrace.status, 1, "Bogus date + skipped + self-approved/unapproved trace MUST FAIL");
+  const rNegJson = JSON.parse(rNegTrace.stdout);
+  assert.ok(rNegJson.errors.some((e) => e.includes("TRACE_INVALID_DATE")));
+  assert.ok(rNegJson.errors.some((e) => e.includes("TRACE_MISSING_GATE2_APPROVAL")));
+
+  // Directory passed to --check-trace & --workspace=<file> & empty --workspace= MUST exit cleanly (no raw EISDIR/ENOTDIR!)
+  assert.equal(runCli(["--tier", "deep", "--check-trace", wsDir, wsPlanPath]).status, 2, "Directory --check-trace must exit 2 cleanly");
+  assert.equal(runCli(["--tier", "deep", "--workspace=" , wsPlanPath]).status, 2, "Empty --workspace= must exit 2");
+  assert.equal(runCli(["--tier", "deep", "--workspace", wsPlanPath, "--sweep-l3", wsPlanPath]).status, 1, "File as --workspace must return INVALID_WORKSPACE");
+
+  // 31b. DRAFT / UNVERIFIED on --tier deep MUST FAIL (no draft-banner trace bypass!)
+  const draftDeepDoc = `> **DRAFT / UNVERIFIED**: brainstorming only.\n\n` + makeValidPlan();
+  const rDraftDeep = validatePlanContent(draftDeepDoc, "deep");
+  assert.equal(rDraftDeep.ok, false, "DRAFT / UNVERIFIED on --tier deep MUST FAIL");
+  assert.ok(rDraftDeep.errors.some((e) => e.includes("DRAFT_BANNER_ON_DEEP")));
+
+  // 32. Negated-clause bypass closures: zero-downtime, zero-latency, cross-pipe, multi-word forbiddenTerms, contrastive second match
+  const rZeroDowntime = validatePlanContent(
+    `# Weekly Plan\nZero-downtime production migration of checkout DB this week:\n| ID | Action | Owner | Acceptance Criteria |\n| :--- | :--- | :--- | :--- |\n| T1 | Prep DB | Agent | Migration dry-run exits 0 |\n| T2 | Verify | Owner | Sign-off recorded |`,
+    "lite"
+  );
+  assert.equal(rZeroDowntime.ok, false, "zero-downtime production migration MUST NOT bypass BAREBACK_DOWNGRADE");
+
+  const rZeroLatencyForbidden = validatePlanContent(
+    makeValidPlan({
+      tasks: `| ID | Action | Owner | Acceptance Criteria | Stop Rule |\n| :--- | :--- | :--- | :--- | :--- |\n| P0-1 | Zero-latency LegacySyncV1 rollout in prod | Agent | \`npm test\` passes 100% | Rollback on 5xx > 0.2% |`,
+      padding: 6,
+    }),
+    "standard",
+    { config: { forbiddenTerms: ["LegacySyncV1"] } }
+  );
+  assert.equal(rZeroLatencyForbidden.ok, false, "Zero-latency LegacySyncV1 MUST NOT bypass FORBIDDEN_TERM_VIOLATION");
+
+  const rCrossPipe = validatePlanContent(
+    makeValidPlan({
+      tasks: `| ID | Action | Notes | Owner | Acceptance Criteria | Stop Rule |\n| :--- | :--- | :--- | :--- | :--- | :--- |\n| P0-1 | Run without Deep triggers | Ship LegacySyncV1 now | Agent | \`npm test\` passes 100% | Rollback on 5xx > 0.2% |`,
+      padding: 6,
+    }),
+    "standard",
+    { config: { forbiddenTerms: ["LegacySyncV1"] } }
+  );
+  assert.equal(rCrossPipe.ok, false, "Negation in adjacent table column MUST NOT exempt forbidden term across pipe");
+
+  const rMultiWordForbidden = validatePlanContent(
+    makeValidPlan({
+      tasks: `| ID | Action | Owner | Acceptance Criteria | Stop Rule |\n| :--- | :--- | :--- | :--- | :--- |\n| P0-1 | Inspect tall glassware photos | Agent | 4 WebP files verified | Rollback on broken image |`,
+      padding: 6,
+    }),
+    "standard",
+    { config: { forbiddenTerms: ["all glass"] } }
+  );
+  assert.equal(rMultiWordForbidden.ok, true, `"all glass" must NOT false-match "tall glassware": ${JSON.stringify(rMultiWordForbidden.errors)}`);
+
+  // 33. Deep L1 ISO-8601 date, fake date/buzzword/Next.js rejection & H3 stub-table rejection
+  assert.equal(hasValidCalendarDate("2026-11-30T10:00:00Z"), true, "ISO-8601 timestamp must pass hasValidCalendarDate");
+  assert.equal(hasValidCalendarDate("2099-99-99"), false, "2099-99-99 must fail hasValidCalendarDate");
+  assert.equal(hasValidCalendarDate("2026-02-30"), false, "2026-02-30 must fail hasValidCalendarDate");
+
+  const rIsoDeepL1 = validatePlanContent(
+    makeValidPlan({
+      ledger: `| **L1** | 2026-11-30T10:00:00Z APM logs confirmed p99 at 1,420ms. |\n| **L2** | Baymard 2025 benchmark correlation != causation. |\n| **L3** | Falsified \`OldCache\` -> permanently skipped. |\n| **L4** | Pending Day-14 control-group check. |`,
+    }),
+    "deep"
+  );
+  assert.equal(rIsoDeepL1.ok, true, `ISO-8601 Deep L1 must PASS, got: ${JSON.stringify(rIsoDeepL1.errors)}`);
+
+  for (const [label, bogusL1] of [
+    ["bogus date + 2-char backtick", "On 2099-99-99 we felt checkout is `ok`."],
+    ["bare API buzzword", "On 2026-11-30 we guessed the API might be slow."],
+    ["Next.js framework name", "On 2026-11-30 we think Next.js feels slow."],
+    ["bare CJK 接口", "2026-11-30 感觉这个接口太慢了，猜测需要重写。"],
+  ]) {
+    const r = validatePlanContent(
+      makeValidPlan({
+        ledger: `| **L1** | ${bogusL1} |\n| **L2** | Baymard 2025 benchmark correlation != causation. |\n| **L3** | Falsified \`OldCache\` -> permanently skipped. |\n| **L4** | Pending Day-14 control-group check. |`,
+      }),
+      "deep"
+    );
+    assert.equal(r.ok, false, `Bogus Deep L1 (${label}) MUST FAIL`);
+  }
+
+  const rH3StubTable = validatePlanContent(
+    makeValidPlan().replace(
+      /\| Level \|[\s\S]*?(?=\n## 2\.)/,
+      "### L1\n| Claim | Source (2026-11-30) |\n| :--- | :--- |\n| 待补充 | 待补充 |\n### L2\n| Claim | Source |\n| :--- | :--- |\n| 无 | - |\n### L3\n| Claim | Source |\n| :--- | :--- |\n| - | - |\n### L4\n| Claim | Source |\n| :--- | :--- |\n| TBD | TBD |\n"
+    ),
+    "deep"
+  );
+  assert.equal(rH3StubTable.ok, false, "H3 stub tables MUST FAIL MISSING_EVIDENCE_TIERS");
+
+  // 34. extractL3BannedTokens precision + same-file --sweep-l3 residual catch + top-preamble Superseded/DRAFT check
+  const noisyL3 = extractL3BannedTokens([
+    "纠偏：不能把新闻站 `-23%` 或 `+15%` 直接套用；原计划 `$50` 免邮门槛与 `24h` 承诺已放弃；确认 `HTTP 403` 后跳过 `OldAPI`。",
+    "Falsified: `NewSafeAPI` replaces deprecated `OldBannedAPI`.",
+    "For `FlagshipModel`, `all-glass` copy is banned.",
+    "2026-11-30 probe of `src/handler.ts` -> `LegacySyncV1` deprecated -> replaced by `WebhookV2`.",
+  ]);
+  for (const shouldKeep of ["OldAPI", "OldBannedAPI", "all-glass", "LegacySyncV1"]) {
+    assert.ok(noisyL3.includes(shouldKeep), `extractL3BannedTokens should extract "${shouldKeep}", got: ${JSON.stringify(noisyL3)}`);
+  }
+  for (const shouldDrop of ["-23%", "+15%", "$50", "24h", "HTTP 403", "NewSafeAPI", "FlagshipModel", "src/handler.ts", "WebhookV2"]) {
+    assert.ok(!noisyL3.includes(shouldDrop), `extractL3BannedTokens must NOT extract "${shouldDrop}", got: ${JSON.stringify(noisyL3)}`);
+  }
+
+  // Same-file L3 residual catch (even WITHOUT .verified-planning.json!)
+  const selfResidualPlan = join(wsDir, "docs", "self-residual-plan.md");
+  writeFileSync(
+    selfResidualPlan,
+    makeValidPlan({
+      ledger: `| **L1** | 2026-11-30 APM logs confirmed p99 at 1,420ms. |\n| **L2** | Baymard 2025 benchmark correlation != causation. |\n| **L3** | Falsified: \`SelfBannedToken\` deprecated -> permanently skipped. |\n| **L4** | Pending Day-14 control-group check. |`,
+      tasks: `| ID | Action | Owner | Acceptance Criteria | Stop Rule |\n| :--- | :--- | :--- | :--- | :--- |\n| P0-1 | Deploy \`SelfBannedToken\` into checkout | Agent | \`npm test\` exits 0 | Rollback on 5xx > 0.2% |`,
+    }),
+    "utf8"
+  );
+  const rSelfResidual = runCli(["--tier", "deep", "--workspace", wsDir, "--sweep-l3", selfResidualPlan]);
+  assert.equal(rSelfResidual.status, 1, "Same-file L3 residual in Section D MUST FAIL --sweep-l3");
+  assert.ok(JSON.parse(rSelfResidual.stdout).errors.some((e) => e.includes("L3_SWEEP_RESIDUAL") && e.includes("SelfBannedToken")));
+
+  // Top-preamble Superseded check: table/H2 mention of DRAFT / UNVERIFIED is NOT a top banner; bold **Status**: Superseded IS!
+  assert.equal(hasTopSupersededOrDraftBanner("# Guide\n\n## 1. Forced-Lite (`DRAFT / UNVERIFIED`)\nActive doc."), false);
+  assert.equal(hasTopSupersededOrDraftBanner("> **Status**: Superseded by new-plan.md on 2026-11-30.\n\n# Old Plan"), true);
+  assert.equal(hasTopSupersededOrDraftBanner("---\nstatus: superseded\n---\n# Old Plan"), true);
+
+  // 35. Workspace link security (../../etc/hosts traversal blocked, /web-route ignored, ?query & titled missing links caught, explanation.md NOT flagged as plan)
+  writeFileSync(join(wsDir, "docs", "explanation.md"), "# Explanation\nNot a competing plan.\n", "utf8");
+  writeFileSync(join(wsDir, "docs", "philosophy.md"), "# Philosophy\nNot an SOP.\n", "utf8");
+  const linkTestPlan = join(wsDir, "docs", "link-test-plan.md");
+  writeFileSync(
+    linkTestPlan,
+    makeValidPlan({
+      ledger: `| **L1** | 2026-11-30 APM logs confirmed p99 at 1,420ms; see [web](/products/demo), [q](./existing-ref.md?v=1), [title-missing](./nope.md "Title"), [esc](../../../../../../../etc/hosts). |\n| **L2** | Baymard 2025 benchmark correlation != causation. |\n| **L3** | Falsified \`OldCache\` -> permanently skipped. |\n| **L4** | Pending Day-14 control-group check. |`,
+    }),
+    "utf8"
+  );
+  const rLinkAudit = runCli(["--tier", "deep", "--workspace", wsDir, linkTestPlan]);
+  assert.equal(rLinkAudit.status, 1, "Broken titled link + traversal link must fail workspace audit");
+  const linkJson = JSON.parse(rLinkAudit.stdout);
+  assert.ok(linkJson.errors.some((e) => e.includes("BROKEN_LOCAL_LINK") && e.includes("./nope.md")), `Missing titled broken link catch: ${JSON.stringify(linkJson.errors)}`);
+  assert.ok(linkJson.errors.some((e) => e.includes("LINK_OUTSIDE_WORKSPACE")), `Missing traversal catch: ${JSON.stringify(linkJson.errors)}`);
+  assert.ok(!linkJson.errors.some((e) => e.includes("/products/demo")), "Site-root web route must not false-fail");
+  assert.ok(!linkJson.errors.some((e) => e.includes("existing-ref.md")), "?query link to existing file must not false-fail");
+  assert.ok(!linkJson.workspaceAudit.unsupersededPlans.some((p) => p.includes("explanation.md") || p.includes("philosophy.md")), "explanation.md/philosophy.md must not false-match PLAN_FILE_RE");
+
+  // 36. Round B F1 (FATAL): walkSweep & config.traceLogPath MUST NOT follow symlinks outside workspace root!
+  const outsideDir = mkdtempSync(join(tmpdir(), "vp-outside-sec-"));
+  try {
+    writeFileSync(join(outsideDir, "secret.md"), "Active secret mentioning OldBannedAPI\n", "utf8");
+    writeFileSync(join(outsideDir, "outside-trace.jsonl"), readFileSync(goodTrace, "utf8"), "utf8");
+    symlinkSync(join(outsideDir, "secret.md"), join(wsDir, "docs", "evil-file.md"));
+    symlinkSync(outsideDir, join(wsDir, "docs", "evil-dir"));
+    const rEscSweep = runCli(["--tier", "deep", "--workspace", wsDir, "--sweep-l3", wsPlanPath]);
+    const escJson = JSON.parse(rEscSweep.stdout);
+    assert.ok(!escJson.errors.some((e) => e.includes("evil-file.md") || e.includes("evil-dir")), `walkSweep must NEVER follow symlinks outside workspace: ${JSON.stringify(escJson.errors)}`);
+
+    const rEscTrace = validatePlanContent(readFileSync(wsPlanPath, "utf8"), "deep", {
+      planPath: wsPlanPath,
+      workspaceDir: wsDir,
+      config: { traceLogPath: join("..", outsideDir.split("/").pop(), "outside-trace.jsonl") },
+    });
+    // Also test relative ../ traversal directly
+    const rRelTrace = validatePlanContent(readFileSync(wsPlanPath, "utf8"), "deep", {
+      planPath: wsPlanPath,
+      workspaceDir: wsDir,
+      config: { traceLogPath: join(outsideDir, "outside-trace.jsonl") },
+    });
+    assert.equal(rRelTrace.ok, false, "config.traceLogPath escaping workspace root MUST FAIL TRACE_OUTSIDE_WORKSPACE");
+    assert.ok(rRelTrace.errors.some((e) => e.includes("TRACE_OUTSIDE_WORKSPACE")));
+    void rEscTrace;
+  } finally {
+    rmSync(outsideDir, { recursive: true, force: true });
+    rmSync(join(wsDir, "docs", "evil-file.md"), { force: true });
+    rmSync(join(wsDir, "docs", "evil-dir"), { force: true });
+  }
+
+  // 37. Round B F2 + B2-M2 + B1-F6: CJK Superseded banners, backticked prose DRAFT / UNVERIFIED, backtick-labeled links, empty-alt images, parens links & double-backticks
+  assert.equal(hasTopSupersededOrDraftBanner("> **状态**：已废止，请见新主文档。\n\n# 旧方案"), true, "CJK 已废止 banner must pass");
+  assert.equal(hasTopSupersededOrDraftBanner("> ⚠️ **Status:** Superseded by new.md\n\n# Old"), true, "Bold colon + emoji Superseded must pass");
+  assert.equal(hasTopSupersededOrDraftBanner("---\nstatus: superseded # replaced 2026-11-30\n---\n# Old"), true, "YAML status with inline comment must pass");
+  assert.equal(hasTopDraftBanner("> **Status: Active**\n> Note: Only Forced-Lite plans carry a `DRAFT / UNVERIFIED` banner.\n\n## 1. Body"), false, "Backticked prose mention of DRAFT / UNVERIFIED must NOT trigger hasTopDraftBanner");
+
+  const extractedLinks = extractMarkdownLinkTargets(
+    "See [`existing-ref.md`](./existing-ref.md), ![](./missing-img.png), [See [1]](./nested.md), [![b](./badge.png)](./target.md), [p](./existing(v2).md), `` `code` `` and [after](./after.md) and `[ignored](./fake.md)`."
+  );
+  for (const exp of ["./existing-ref.md", "./missing-img.png", "./nested.md", "./badge.png", "./target.md", "./existing(v2).md", "./after.md"]) {
+    assert.ok(extractedLinks.includes(exp), `extractMarkdownLinkTargets missed "${exp}", got: ${JSON.stringify(extractedLinks)}`);
+  }
+  assert.ok(!extractedLinks.includes("./fake.md"), `extractMarkdownLinkTargets must ignore inline-code link, got: ${JSON.stringify(extractedLinks)}`);
+
+  // 38. Round B F3: validateTraceLog single-line sequential_fallback, suffix skipped_by_agent, stub evidence, approx ts, post-approval rejection, same-day date-only PASS
+  const rbCheatTrace = join(wsDir, "trace-rb-cheat.jsonl");
+  writeFileSync(
+    rbCheatTrace,
+    [
+      JSON.stringify({ ts: "2026-11-30T10:00:00Z", stage: "stage1_fake", actor: "bot", action: "probe", verdict: "skipped_by_agent", evidence: "none" }),
+      JSON.stringify({ ts: "2026-11-30T10:01:00Z", stage: "stage3_fake", actor: "sequential_fallback", action: "noop", verdict: "skipped (fast)", evidence: "todo" }),
+      JSON.stringify({ ts: "2026-11-30T10:02:00Z", stage: "gate2_fake", actor: "human", action: "did_not_review", verdict: "approved", evidence: "" }),
+    ].join("\n") + "\n",
+    "utf8"
+  );
+  assert.equal(runCli(["--tier", "deep", "--check-trace", rbCheatTrace, wsPlanPath]).status, 1, "Round B 3-stage cheat trace MUST FAIL");
+
+  const rbDateOnlyTrace = join(wsDir, "trace-rb-dateonly.jsonl");
+  writeFileSync(
+    rbDateOnlyTrace,
+    [
+      JSON.stringify({ ts: "2026-11-30T10:00:00Z", stage: "stage1", actor: "coordinator", action: "negative_search", verdict: "confirmed_l1", evidence: "https://docs.example.com" }),
+      JSON.stringify({ ts: "2026-11-30T10:05:00Z", stage: "stage3", actor: "sequential_fallback:fact_policy_hunter", action: "challenge_F1", verdict: "flagged_major", evidence: "https://docs.example.com/ban" }),
+      JSON.stringify({ ts: "2026-11-30T10:06:00Z", stage: "stage3", actor: "sequential_fallback:reality_feasibility_breaker", action: "challenge_R1", verdict: "clean", evidence: "src/app.ts verified" }),
+      JSON.stringify({ ts: "2026-11-30", stage: "gate2", actor: "human", action: "approve_skeleton", verdict: "approved", evidence: "Gate 2 option (a)" }),
+    ].join("\n") + "\n",
+    "utf8"
+  );
+  assert.equal(runCli(["--tier", "deep", "--check-trace", rbDateOnlyTrace, wsPlanPath]).status, 0, "Same-day date-only Gate 2 + labeled sequential_fallback roles must PASS");
+
+  const rbPostRejectedTrace = join(wsDir, "trace-rb-post-reject.jsonl");
+  writeFileSync(
+    rbPostRejectedTrace,
+    readFileSync(rbDateOnlyTrace, "utf8") +
+      JSON.stringify({ ts: "2026-11-30T11:00:00Z", stage: "gate2", actor: "human", action: "revoke", verdict: "rejected", evidence: "Scope rejected" }) + "\n",
+    "utf8"
+  );
+  assert.equal(runCli(["--tier", "deep", "--check-trace", rbPostRejectedTrace, wsPlanPath]).status, 1, "Final gate2=rejected MUST FAIL");
+
+  // 39. Round B F4 + B2-M3: ASCII sentence split, double negation, minified JSON sweep, retirement statement PASS, quoted negator PASS
+  for (const bypassLite of [
+    "# Weekly Plan\nWe avoid legacy auth. Run production migration tonight.\n| ID | Action | Owner | Acceptance |\n| --- | --- | --- | --- |\n| T1 | Run script | Agent | Exit 0 logged |",
+    "# Weekly Plan\nDo not skip GDPR audit before launch this week.\n| ID | Action | Owner | Acceptance |\n| --- | --- | --- | --- |\n| T1 | Run audit | Agent | Export report.json |",
+    "# Weekly Plan\nWithout delay deploy production migration tonight.\n| ID | Action | Owner | Acceptance |\n| --- | --- | --- | --- |\n| T1 | Deploy DB | Agent | Exit 0 logged |",
+  ]) {
+    assert.equal(validatePlanContent(bypassLite, "lite").ok, false, `Round B negation bypass MUST FAIL: ${bypassLite.slice(0, 60)}`);
+  }
+  const rQuotedNegLite = validatePlanContent(
+    '# Weekly UI Alignment Plan\nThis internal styling pass has no "production migration", without \'GDPR\', and 无「封号」 risk; all edits are local CSS spacing tweaks.\n| ID | Action | Owner | Acceptance Criteria |\n| --- | --- | --- | --- |\n| T1 | Align checkout modal buttons and spacing | Agent | Playwright visual screenshot diff is 0px across mobile and desktop viewports |',
+    "lite"
+  );
+  assert.equal(rQuotedNegLite.ok, true, `Quoted negator Lite must PASS: ${JSON.stringify(rQuotedNegLite.errors)}`);
+
+  // Retirement statement in L1 must PASS same-file --sweep-l3 (FAQPage retirement fix!)
+  const retirePlan = join(wsDir, "docs", "retire-ok-plan.md");
+  writeFileSync(
+    retirePlan,
+    makeValidPlan({
+      ledger: `| **L1** | 2026-05-07 Google Search Central 彻底退役 \`FAQPage\` 富摘要；official docs confirm \`LegacyTaxCache24h\` was retired on 2026-05-07. |\n| **L2** | Baymard 2025 benchmark correlation != causation. |\n| **L3** | Falsified: \`FAQPage\` 和 \`LegacyTaxCache24h\` 已退役 -> permanently skipped. |\n| **L4** | Pending Day-14 control-group check. |`,
+    }),
+    "utf8"
+  );
+  assert.equal(
+    runCli(["--tier", "deep", "--workspace", wsDir, "--sweep-l3", retirePlan]).status,
+    0,
+    "L1 retirement statement citing retired FAQPage / LegacyTaxCache24h must PASS --sweep-l3"
+  );
+
+  // Minified JSON --sweep-ext .json must NOT let "exclude":true negate active token; glob *.md must exit 2!
+  writeFileSync(join(wsDir, "docs", "bad-config.json"), '{"exclude":true,"api":"OldBannedAPI"}\n', "utf8");
+  assert.equal(runCli(["--tier", "deep", "--workspace", wsDir, "--sweep-l3", "--sweep-ext", ".json", wsPlanPath]).status, 1, "Minified JSON with active OldBannedAPI MUST FAIL");
+  assert.equal(runCli(["--tier", "deep", "--workspace", wsDir, "--sweep-l3", "--sweep-ext", "*.md", wsPlanPath]).status, 2, "Glob --sweep-ext *.md MUST EXIT 2");
+  rmSync(join(wsDir, "docs", "bad-config.json"), { force: true });
+
+  // 40. Round B F5: extractL3BannedTokens precision on bolding, parentheticals, 不再使用/取代/supersedes & verified via CLI
+  const rbL3 = extractL3BannedTokens([
+    "禁用：`LocalBusiness`，改用 `Organization`；不再使用 `OldAPI`，改用 `NewAPI`",
+    "Banned: `OldV1`, replaced by `NewV2`",
+    "For **`FlagshipModel`**, `all-glass` is prohibited.",
+    "**`NewSafeAPI`** replaces deprecated **`OldBannedAPI`**.",
+    "禁用 `bad-copy`（推荐使用 `safe-copy`）",
+    "Originally planned `LegacyQueue` -> verified via `redis-cli` -> changed to `PgOutbox`",
+    "Use `Organization` (Schema.org) instead of `LocalBusiness`, keeping `ProductGroup`.",
+    "`NewEngine` supersedes `OldEngine`",
+    "改用 `NewSchema` 取代 `LegacySchema`",
+  ]);
+  for (const keep of ["LocalBusiness", "OldAPI", "OldV1", "all-glass", "OldBannedAPI", "bad-copy", "LegacyQueue", "OldEngine", "LegacySchema"]) {
+    assert.ok(rbL3.includes(keep), `Round B extractL3BannedTokens missed "${keep}", got: ${JSON.stringify(rbL3)}`);
+  }
+  for (const drop of ["Organization", "NewAPI", "NewV2", "FlagshipModel", "NewSafeAPI", "safe-copy", "redis-cli", "PgOutbox", "ProductGroup", "NewEngine", "NewSchema"]) {
+    assert.ok(!rbL3.includes(drop), `Round B extractL3BannedTokens falsely extracted "${drop}", got: ${JSON.stringify(rbL3)}`);
+  }
+
+  // 41. Round C M3, M4 & Minor #2 regressions: [L1]: prose not misparsed as ref-link, impossible ISO time rejected, duplicate sequential_fallback role rejected, out-of-order 2nd critic rejected, clean determiner negators PASS
+  const rcLinks = extractMarkdownLinkTargets(
+    "[L1]: 2026-11-30 APM logs confirmed p99 at 1,420ms; see [broken](./nope.md)\n" +
+      "[CONTESTED]: 两份官方文档对限流阈值口径冲突，按保守上限执行\n" +
+      "[L1]: 2026-11-30官方实测确认超时为30秒，详见[有效文档](./ok.md)\n" +
+      "[L1]: https://docs.stripe.com/webhooks，详见[broken2](./nope2.md)\n" +
+      "[ref1]: ./real-ref.md"
+  );
+  assert.deepEqual(
+    rcLinks,
+    ["./nope.md", "./ok.md", "./nope2.md", "./real-ref.md"],
+    `Round C/D M3: English & space-free CJK [L1]:/[CONTESTED]: prose must not be misparsed as ref links and inline links must be scanned, got: ${JSON.stringify(rcLinks)}`
+  );
+
+  const rcBadIsoTrace = join(wsDir, "trace-rc-badiso.jsonl");
+  writeFileSync(
+    rcBadIsoTrace,
+    [
+      JSON.stringify({ ts: "2026-11-30T10:00:00Z", stage: "stage1", actor: "coordinator", action: "negative_search", verdict: "confirmed_l1", evidence: "https://docs.example.com" }),
+      JSON.stringify({ ts: "2026-11-30T99:99:99Z", stage: "stage3", actor: "fact_policy_hunter", action: "challenge_F1", verdict: "flagged_major", evidence: "https://docs.example.com/ban" }),
+      JSON.stringify({ ts: "2026-11-30T25:00:00+99:99", stage: "stage3", actor: "reality_feasibility_breaker", action: "challenge_R1", verdict: "clean", evidence: "src/app.ts verified" }),
+      JSON.stringify({ ts: "2026-11-30T00:00:01Z", stage: "gate2", actor: "human", action: "approve_skeleton", verdict: "approved", evidence: "Gate 2 option (a)" }),
+    ].join("\n") + "\n",
+    "utf8"
+  );
+  assert.equal(runCli(["--tier", "deep", "--check-trace", rcBadIsoTrace, wsPlanPath]).status, 1, "Round C M4: impossible ISO time T99:99:99Z MUST FAIL");
+
+  const rcDupRoleTrace = join(wsDir, "trace-rc-duprole.jsonl");
+  writeFileSync(
+    rcDupRoleTrace,
+    [
+      JSON.stringify({ ts: "2026-11-30T10:00:00Z", stage: "stage1", actor: "coordinator", action: "negative_search", verdict: "confirmed_l1", evidence: "https://docs.example.com" }),
+      JSON.stringify({ ts: "2026-11-30T10:05:00Z", stage: "stage3", actor: "fact_policy_hunter", action: "challenge_F1", verdict: "flagged_major", evidence: "https://docs.example.com/ban" }),
+      JSON.stringify({ ts: "2026-11-30T10:06:00Z", stage: "stage3", actor: "sequential_fallback:fact_policy_hunter", action: "challenge_F2", verdict: "clean", evidence: "rechecked" }),
+      JSON.stringify({ ts: "2026-11-30T10:10:00Z", stage: "gate2", actor: "human", action: "approve_skeleton", verdict: "approved", evidence: "Gate 2 option (a)" }),
+    ].join("\n") + "\n",
+    "utf8"
+  );
+  assert.equal(runCli(["--tier", "deep", "--check-trace", rcDupRoleTrace, wsPlanPath]).status, 1, "Round C M4: fact_policy_hunter + sequential_fallback:fact_policy_hunter MUST count as 1 role and FAIL");
+
+  const rcOutOrderSecondCritic = join(wsDir, "trace-rc-order2.jsonl");
+  writeFileSync(
+    rcOutOrderSecondCritic,
+    [
+      JSON.stringify({ ts: "2026-11-30T10:00:00Z", stage: "stage1", actor: "coordinator", action: "negative_search", verdict: "confirmed_l1", evidence: "https://docs.example.com" }),
+      JSON.stringify({ ts: "2026-11-30T10:05:00Z", stage: "stage3", actor: "fact_policy_hunter", action: "challenge_F1", verdict: "flagged_major", evidence: "https://docs.example.com/ban" }),
+      JSON.stringify({ ts: "2026-11-30T08:00:00Z", stage: "stage3", actor: "reality_feasibility_breaker", action: "challenge_R1", verdict: "clean", evidence: "src/app.ts verified" }),
+      JSON.stringify({ ts: "2026-11-30T10:10:00Z", stage: "gate2", actor: "human", action: "approve_skeleton", verdict: "approved", evidence: "Gate 2 option (a)" }),
+    ].join("\n") + "\n",
+    "utf8"
+  );
+  assert.equal(runCli(["--tier", "deep", "--check-trace", rcOutOrderSecondCritic, wsPlanPath]).status, 1, "Round C M4: 2nd stage3 critic preceding stage1 MUST FAIL");
+
+  const rcDetNegLite = validatePlanContent(
+    "# Weekly CSS Tweaks\nThis sprint is not a production migration, without any GDPR impact, and has no external payment compliance work.\n| ID | Action | Owner | Acceptance Criteria |\n| --- | --- | --- | --- |\n| T1 | Align header padding | Agent | Visual diff is 0px across breakpoints |",
+    "lite"
+  );
+  assert.equal(rcDetNegLite.ok, true, `Round C Minor #2: clean determiner negators must PASS Lite: ${JSON.stringify(rcDetNegLite.errors)}`);
 } finally {
   rmSync(wsDir, { recursive: true, force: true });
 }
 
 rmSync(tmpFixtureDir, { recursive: true, force: true });
-console.log("ALL 30 validate_plan.mjs regression suites (100% self-contained & CI-portable, covering R2..R7 + v1.4.0) PASSED.");
+console.log("ALL 41 validate_plan.mjs regression suites (100% self-contained & CI-portable, covering R2..R7 + v1.4/v1.5) PASSED.");

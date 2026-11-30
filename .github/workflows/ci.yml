@@ -18,10 +18,13 @@ jobs:
           node-version: ${{ matrix.node-version }}
       - name: Run full verified-planning test, eval & integrity suite
         run: node skills/verified-planning/scripts/verify_all.mjs
-      - name: Validate golden Deep plan with project config & audit trace
+      - name: Validate golden Deep plan with workspace, L3 sweep, project config & audit trace
         run: |
           node skills/verified-planning/scripts/validate_plan.mjs examples/sample-deep-plan.md \
             --tier deep \
+            --workspace . \
+            --strict-workspace \
+            --sweep-l3 \
             --config examples/sample-verified-planning.json \
             --check-trace examples/sample-planning-trace.jsonl
       - name: Verify cross-runtime install & uninstall round-trip in isolated HOME

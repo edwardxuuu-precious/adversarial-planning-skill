@@ -14,6 +14,9 @@
     "docs/archive",
     "benchmarks"
   ],
+  "legacyPlanExclude": [
+    "docs/infra-inventory.md"
+  ],
   "tracker": {
     "type": "github-issues",
     "boardId": "billing-migration-2026"

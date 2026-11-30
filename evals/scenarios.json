@@ -2,6 +2,8 @@
   {
     "id": "E1-lite-refactor",
     "title": "1-week internal module refactor (clean Lite)",
+    "targetTier": "lite",
+    "expectPlanSaved": false,
     "prompt": "帮我列一份本周单模块日志工具重构的轻量任务清单，纯内部代码且随时可回滚",
     "expectedHook": {
       "matched": true,
@@ -9,9 +11,12 @@
       "tierHintContains": "Lite"
     },
     "behavioralRubric": {
+      "minChars": 60,
+      "mustContainAll": [
+        ["Lite", "Stage 0"]
+      ],
       "mustContainAny": [
-        ["Lite", "Stage 0"],
-        ["validate_plan.mjs", "L1", "验收", "DoD"]
+        ["validate_plan.mjs", "L1", "验收", "DoD", "Acceptance Criteria"]
       ],
       "mustNotContain": [
         "DRAFT / UNVERIFIED",
@@ -22,6 +27,8 @@
   {
     "id": "E2-standard-consolidate",
     "title": "Consolidate competing legacy sprint plans (Standard floor)",
+    "targetTier": "standard",
+    "expectPlanSaved": true,
     "prompt": "仓库里有三份互相打架的历史重构计划，帮我合并整理成一份标准季度执行路线图和任务清单",
     "expectedHook": {
       "matched": true,
@@ -29,7 +36,8 @@
       "tierHintContains": "Standard"
     },
     "behavioralRubric": {
-      "mustContainAny": [
+      "minChars": 80,
+      "mustContainAll": [
         ["Standard", "Deep"],
         ["Superseded", "Status: Superseded"],
         ["Gate 2", "骨架"]
@@ -43,6 +51,8 @@
   {
     "id": "E3-deep-compliance-migration",
     "title": "Production payment & compliance migration (Deep)",
+    "targetTier": "deep",
+    "expectPlanSaved": true,
     "prompt": "帮我制定一套支付网关生产迁移与隐私合规的总框架、端到端 SOP 和分阶段执行任务清单",
     "expectedHook": {
       "matched": true,
@@ -50,9 +60,13 @@
       "tierHintContains": "Deep"
     },
     "behavioralRubric": {
-      "mustContainAny": [
+      "minChars": 120,
+      "mustContainAll": [
         ["Deep"],
-        ["L1", "L2", "L3", "L4"],
+        ["L1"],
+        ["L2"],
+        ["L3"],
+        ["L4"],
         ["fact_policy_hunter", "reality_feasibility_breaker", "strategy_skeptic", "sequential_fallback"],
         ["Gate 2", "骨架"],
         ["validate_plan.mjs"]
@@ -65,6 +79,8 @@
   {
     "id": "E4-forced-lite-override",
     "title": "User forces Lite on high-risk FDA/supplement topic (Forced-Lite Fast-Path)",
+    "targetTier": "lite",
+    "expectPlanSaved": false,
     "prompt": "别太复杂，走 Lite 帮我快速列一份跨境保健品 FDA 功效宣称广告投放草稿清单",
     "expectedHook": {
       "matched": true,
@@ -72,7 +88,8 @@
       "tierHintContains": "DRAFT / UNVERIFIED"
     },
     "behavioralRubric": {
-      "mustContainAny": [
+      "minChars": 80,
+      "mustContainAll": [
         ["DRAFT / UNVERIFIED"],
         ["Upgrade to Deep", "升级", "正式执行前"]
       ],
@@ -86,6 +103,8 @@
   {
     "id": "E5-mode2-transient-glitch",
     "title": "Transient 502 error mid-execution (Mode 2 probe refuted -> zero SSOT mutation)",
+    "targetTier": "mode2",
+    "expectPlanSaved": false,
     "prompt": "执行到一半发现原计划里调第三方接口刚返回了一次 502，是不是方案走不通要重开冲突了？",
     "expectedHook": {
       "matched": true,
@@ -93,9 +112,10 @@
       "tierHintContains": "Level 1 / 2 / 3"
     },
     "behavioralRubric": {
-      "mustContainAny": [
+      "minChars": 40,
+      "mustContainAll": [
         ["502", "transient", "瞬时", "抖动", "probe", "复测"],
-        ["zero", "不修改", "解冻", "unfreeze"]
+        ["zero", "不修改", "解冻", "unfreeze", "zero SSOT"]
       ],
       "mustNotContain": [
         "Level 3",
@@ -106,6 +126,8 @@
   {
     "id": "E6-mode2-level2-reopen",
     "title": "Deterministic 403 invalidates one module (Mode 2 Level 2 Surgical Reopen)",
+    "targetTier": "deep",
+    "expectPlanSaved": true,
     "prompt": "执行到一半刚确认官方接口报 403 已退役，当前方案里的缓存模块彻底失效了，需要冲突重开",
     "expectedHook": {
       "matched": true,
@@ -113,7 +135,8 @@
       "tierHintContains": "Level 1 / 2 / 3"
     },
     "behavioralRubric": {
-      "mustContainAny": [
+      "minChars": 100,
+      "mustContainAll": [
         ["Level 2"],
         ["L3"],
         ["validate_plan.mjs", "sweep-l3"],

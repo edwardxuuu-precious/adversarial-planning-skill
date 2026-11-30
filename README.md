@@ -3,7 +3,7 @@
 English | [简体中文](./README.zh-CN.md)
 
 [![CI](https://github.com/edwardxuuu-precious/adversarial-planning-skill/actions/workflows/ci.yml/badge.svg)](https://github.com/edwardxuuu-precious/adversarial-planning-skill/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-1.4.0-blue)
+![Version](https://img.shields.io/badge/version-1.5.0-blue)
 ![Node](https://img.shields.io/badge/node-%3E%3D18-brightgreen)
 ![Dependencies](https://img.shields.io/badge/dependencies-zero-success)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
@@ -35,9 +35,9 @@ Standard AI planning prompts fail in four predictable ways:
 Stage 0: Grounding        -> Probe real repo/live state + optional .verified-planning.json, pick Tier, Gate 1 (<=5 blocking Qs)
 Stage 1: Four-Track Search-> Primary dated sources + deprecation checks + mandatory negative ban/pitfall queries + real probes
 Stage 2: Ledger & Draft   -> Grade claims L1–L4 (+ [CONTESTED]), draft mechanism-based modules (no granular tasks yet)
-Stage 3: Isolated Red-Team-> Stripped-context 3-role critics (Fact/Policy, Logic/Order, Reality/Feasibility), <=3 rounds
-Stage 4: Gate 2 & Expand  -> 1-page skeleton sign-off (with minor-tweak fast-path) -> Governance Metadata + Sections A–E
-Stage 5: Land & Verify    -> Save SSOT, run validate_plan.mjs --workspace . (must exit 0), mark legacy plans Superseded
+Stage 3: Isolated Red-Team-> Stripped-context 3-role critics (Fact/Policy, Reality/Feasibility, Strategy/ROI), <=3 rounds
+Stage 4: Gate 2 & Expand  -> 1-page skeleton sign-off (with 1-tweak minor fast-path) -> Governance Metadata + Sections A–E
+Stage 5: Land & Verify    -> Save SSOT, run validate_plan.mjs --tier <tier> --workspace . (exit 0), mark legacy plans Superseded
 ```
 
 ### Mode 2 · Mid-Flight Conflict Reopen (4-Step Surgical Recovery)
@@ -52,7 +52,7 @@ When execution discovers a fact, API limit (`403`/deprecation), or policy change
    - **Level 1 (Single Task)** → in-place patch, no reopen
    - **Level 2 (Module / Branch Premise)** → surgical reopen on the affected slice only (never waives negative compliance checks on risky replacements; pauses for approval before live rollbacks or material scope/cost changes)
    - **Level 3 (Core Premise Collapse)** → Two-Gate protocol (**Gate L3-A**: Pivot vs Stop/Kill → if Pivot, Mode 1 `Deep` preserving surviving tracks → **Gate 2**)
-3. **Conditional 4-Place Sweep & Machine-Checked Re-Validation** — log overturned tokens into `L3`, run `validate_plan.mjs --workspace . --sweep-l3` to confirm zero active residuals across workspace docs, update existing `GEMINI.md`/`AGENTS.md`, and sync any bound tracker.
+3. **Conditional 4-Place Sweep & Machine-Checked Re-Validation** — log overturned tokens into `L3`, run `validate_plan.mjs <plan.md> --tier <ssot_doc_tier> --workspace . --sweep-l3` to confirm zero active residuals in the SSOT and workspace docs, update existing `GEMINI.md`/`AGENTS.md`/`CLAUDE.md`, and sync any bound tracker.
 4. **4-Line Delta Brief** — report the verified fact, Level 1/2/3 rationale, exact modified/dropped/added/unaffected items, and validator/sweep/tracker status without forcing the user to re-read the whole doc. See [`examples/sample-mode2-delta.md`](./examples/sample-mode2-delta.md).
 
 ---
@@ -77,8 +77,8 @@ When execution discovers a fact, API limit (`403`/deprecation), or policy change
 | Component | What It Enforces |
 | :--- | :--- |
 | **Three-Runtime Auto-Trigger Hook** ([`hook.mjs`](./skills/verified-planning/scripts/hook.mjs)) | Works across **Antigravity** (`PreInvocation`), **Codex** (`UserPromptSubmit`), and **Claude Code** (`UserPromptSubmit`). Reads optional repo-local `.verified-planning.json` for project-specific `deepTriggerKeywords` & SSOT path hints, ignores code fixes / one-off lookups / sibling skills, and supports `VERIFIED_PLANNING_HOOK=off`. |
-| **Structural, Evidence, Workspace & Trace Validator** ([`validate_plan.mjs`](./skills/verified-planning/scripts/validate_plan.mjs)) | Enforces: (1) Governance Metadata, `L1–L4` ledger, `Deep` `L1` `YYYY-MM-DD` date + source/probe provenance, framework modules, SOP gates, numbered task tables with observable DoD & Stop rules, Section E Adopt/Iterate/Reject verdicts, and `Forced-Lite` banners; (2) `--workspace <dir>` local link verification, un-superseded legacy plan detection, and deferred tracker reminders; (3) `--sweep-l3` workspace scan for banned/overturned `L3` tokens & `.verified-planning.json` `forbiddenTerms`; (4) `--check-trace <jsonl>` process audit trail verification. |
-| **Unified Self-Test & Eval Suites** ([`verify_all.mjs`](./skills/verified-planning/scripts/verify_all.mjs) & [`evals/`](./evals/README.md)) | **175 hook classification cases + 10 E2E concurrency/Claude/config hook suites + 30 validator regression suites + 6 golden behavioral eval scenarios + CI-validated sample Deep plan & trace JSONL** — all running in `<1s` with zero npm dependencies. |
+| **Structural, Evidence, Workspace & Trace Validator** ([`validate_plan.mjs`](./skills/verified-planning/scripts/validate_plan.mjs)) | Enforces: (1) `L1–L4` ledger, `Deep` `L1` valid calendar `YYYY-MM-DD` date + concrete source/probe provenance, framework modules, SOP gates, numbered task tables with observable DoD & Stop rules, Section E Adopt/Iterate/Reject verdicts, `Forced-Lite` banners (and Governance Metadata warnings); (2) `--workspace <dir>` workspace-contained local link checks, un-superseded legacy plan detection (`--strict-workspace`), and deferred/mismatched tracker warnings; (3) `--sweep-l3` same-file + workspace residual scan (`--sweep-ext`) for banned `L3` tokens & `.verified-planning.json` `forbiddenTerms`; (4) `--check-trace <jsonl>` tamper-resistant Deep process audit trail verification. |
+| **Unified Self-Test & Dual-Grader Eval Suites** ([`verify_all.mjs`](./skills/verified-planning/scripts/verify_all.mjs) & [`evals/`](./evals/README.md)) | **214 hook classification cases + 11 E2E concurrency/Claude/config hook suites + 41 validator regression suites + 6 golden Transcript+Outcome dual-grader eval scenarios (Claude Code / Codex / Antigravity JSONL) + CI-validated sample Deep plan & trace JSONL** — all running in `<1s` with zero npm dependencies. |
 
 ---
 
@@ -142,6 +142,7 @@ Drop an optional `.verified-planning.json` in any repository root to enforce pro
   "deepTriggerKeywords": ["billing migration", "webhook outbox", "pci cardholder"],
   "forbiddenTerms": ["SyncWebhookV1", "MemoryIdempotencyMap", "LegacyTaxCache24h"],
   "l3SweepExclude": ["docs/archive", "benchmarks"],
+  "legacyPlanExclude": ["docs/infra-inventory.md"],
   "tracker": { "type": "github-issues", "boardId": "billing-migration-2026" },
   "traceLogPath": "docs/planning-trace.jsonl"
 }
@@ -169,7 +170,7 @@ export VERIFIED_PLANNING_HOOK=off
 
 ```text
 .
-├── plugin.json                                        # Antigravity plugin manifest (v1.4.0)
+├── plugin.json                                        # Antigravity plugin manifest (v1.5.0)
 ├── hooks.json                                         # Antigravity PreInvocation hook registration
 ├── install.sh                                         # Cross-runtime installer & uninstaller (Antigravity/Codex/Claude Code)
 ├── LICENSE                                            # MIT License
@@ -196,8 +197,8 @@ export VERIFIED_PLANNING_HOOK=off
     └── scripts/
         ├── hook.mjs                                   # Three-runtime auto-trigger hook with .verified-planning.json support
         ├── validate_plan.mjs                          # Structural, Deep L1 provenance, --workspace, --sweep-l3 & --check-trace gate
-        ├── test_hook.mjs                              # 175 classification + 10 E2E/concurrency/Claude/config suites
-        ├── test_validator.mjs                         # 30 structural, workspace, L3 sweep & trace regression suites
+        ├── test_hook.mjs                              # 214 classification + 11 E2E/concurrency/Claude/config suites
+        ├── test_validator.mjs                         # 41 structural, workspace, L3 sweep & trace regression suites
         └── verify_all.mjs                             # Unified test, eval, manifest, link & portability runner
 ```
 

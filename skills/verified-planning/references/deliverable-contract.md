@@ -8,13 +8,13 @@ When the user explicitly forces `Lite` on a `Deep`-risk topic for rapid brainsto
 - **Placement**: start the response/file with the banner (within the first 6 lines, right after any YAML frontmatter, before any H2 heading or table):
   `> **DRAFT / UNVERIFIED**: skipped policy disconfirmation & adversarial red-team; brainstorming only, do not execute live.`
 - **Compact Schema**: (1) Top Banner; (2) Unverified Assumptions & Known Risk Flags (replaces L1–L4 when Stage 1 search is skipped); (3) Rough Modules; (4) Brainstorming Actions; (5) Explicit warning: `"Upgrade to Deep verification before executing live."`
-- **Persistence & Boundary Rule**: default to **chat-only**. **Strictly FORBIDDEN**: overwriting a canonical SSOT document, marking verified legacy plans `Superseded`, editing `GEMINI.md`/`AGENTS.md`, or syncing any external tracker/board. If the user explicitly insists on saving a file, write an unindexed draft (e.g., `docs/draft-<slug>.md`) and run `node <skill>/scripts/validate_plan.mjs <draft.md> --tier lite`.
+- **Persistence & Boundary Rule**: default to **chat-only**. **Strictly FORBIDDEN**: overwriting a canonical SSOT document, marking verified legacy plans `Superseded`, editing `GEMINI.md`/`AGENTS.md`/`CLAUDE.md`, or syncing any external tracker/board. If the user explicitly insists on saving a file, write an unindexed draft (e.g., `docs/draft-<slug>.md`) and run `node <skill>/scripts/validate_plan.mjs <draft.md> --tier lite`.
 
 ## 2. Human Gate 2: One-Page Skeleton Sign-Off
 
 For `Standard` and `Deep` runs (and any normal `Lite` run where Stage 3 surfaced a `block_for_human` item or hidden irreversible risk), **do not** expand detailed task tables or overwrite project boards before confirming direction. Pause after Stage 3 with a **1-page skeleton brief** (~300–700 words) containing exactly 5 parts:
 
-1. **Goal, Tier & Isolation Summary**: objective, tier executed (`Lite`/`Standard`/`Deep`, noting any mid-flight escalation), adversarial rounds completed, and `isolation_mode` (`subagent` or `sequential_fallback`).
+1. **Goal, Tier & Isolation Summary**: objective, tier executed (`Lite`/`Standard`/`Deep`, noting any mid-flight escalation), adversarial rounds completed, and `isolation_mode` (`subagent`, `partial_fallback (<role>)`, or `sequential_fallback`).
 2. **Core Framework Modules**: 1-line summary per module (mechanism + bottleneck solved).
 3. **Top Red-Team Catches (`L3` Cleared Traps & `contested` Source Conflicts)**: mistakes caught/removed (`L3`) and irreconcilable authoritative conflicts (`contested`) with safe operating guardrails.
 4. **Explicit Non-Goals (What We Will NOT Do)**: items intentionally cut, deferred, or banned by red lines.
@@ -24,7 +24,7 @@ Collect sign-off via `ask_question` (Antigravity) or numbered choices + end-of-t
 - `(a) Approve skeleton & chosen fork(s) -> expand full SOP, rolling task list, run post-expansion check & validator, land SSOT`
 - `(a+) [Hybrid requests only] Same as (a), then execute low-risk internal/reversible Phase 0 Agent tasks (pause for 1-line Phase 0 table sign-off before any prod/live/irreversible write)`
 - `(b) Adjust specific module / choose alternative fork`:
-  - **Minor non-risk tweak fast-path**: if the adjustment edits **at most 1 internal/reversible module or phase boundary** without adding a new external platform, compliance surface, or `block_for_human` fork, apply the delta inline and confirm in a **3-line delta check** rather than re-printing the entire 1-page Gate 2 brief.
+  - **Minor non-risk tweak fast-path (hard cap: 1 tweak per Gate 2)**: if the adjustment edits **at most 1 internal/reversible module or phase boundary** without adding a new external platform, compliance surface, or `block_for_human` fork, apply the delta inline and confirm in a **3-line delta check** (`1. Changed module/boundary`, `2. Confirmed zero new external/compliance risk`, `3. Proceed to Stage 4 expansion?`) rather than re-printing the entire 1-page Gate 2 brief. Any second revision or material scope change returns to full Gate 2 re-confirmation.
   - **Material / unverified / high-risk swap**: rerun targeted Stage 1 negative check + Stage 3 slice verification before locking direction.
 - `(c) Stop / Narrow scope`
 
@@ -36,7 +36,7 @@ The final SSOT Markdown document (`Standard` and `Deep`) must include the **Gove
 
 ### Governance Metadata Header (`Standard` & `Deep`, 4 compact lines above Section A)
 ```markdown
-> **Tier & Escalation**: Deep (escalated from Standard at Stage 3 Round 1 due to <reason>) | **Isolation**: subagent (or sequential_fallback)
+> **Tier & Escalation**: Deep (escalated from Standard at Stage 3 Round 1 due to <reason>) | **Isolation**: subagent (or partial_fallback / sequential_fallback)
 > **Observation Date**: YYYY-MM-DD | **Canonical SSOT**: `<relative-path>` (supersedes: `<legacy-files-or-none>`)
 > **Resolved Gate 2 Decisions**: <1-line summary of approved forks / non-goals>
 > **Tracker Sync**: synced (YYYY-MM-DD, board: `<boardId>`) | not_bound | deferred (YYYY-MM-DD, board: `<boardId>` — pending: `<task IDs/keywords & ops>`)
@@ -69,10 +69,11 @@ Dedicated table (`>= 1` non-stub data row) or H2–H4 verification section conta
 
 ## 4. Optional Process Audit Trail (`planning-trace.jsonl`)
 
-For `Deep` plans (or whenever `traceLogPath` is set in `.verified-planning.json`), record a compact append-only JSONL audit trail (1 JSON object per line) alongside the plan:
+Optional by default; enable when `traceLogPath` is configured in `.verified-planning.json` or explicitly requested on a `Deep` run. Record a compact append-only JSONL audit trail (1 JSON object per line) alongside the plan:
 ```json
-{"ts":"2026-11-30T10:00:00Z","stage":"stage1","actor":"coordinator","action":"negative_search","target":"payment_webhook","verdict":"confirmed_l1","evidence":"https://docs.example.com/webhooks#v2026"}
-{"ts":"2026-11-30T10:04:00Z","stage":"stage3","actor":"fact_policy_hunter","action":"challenge_F1","target":"claim_2","verdict":"overturn_to_l3","evidence":"https://docs.example.com/deprecations"}
+{"ts":"2026-11-30T10:03:00Z","stage":"stage1","actor":"coordinator","action":"negative_disconfirmation_search","target":"payment_webhook","verdict":"confirmed_l1","evidence":"https://docs.example.com/webhooks#v2026"}
+{"ts":"2026-11-30T10:06:00Z","stage":"stage3","actor":"fact_policy_hunter","action":"challenge_F1","target":"claim_2","verdict":"flagged_fatal","evidence":"https://docs.example.com/deprecations"}
+{"ts":"2026-11-30T10:06:30Z","stage":"stage3","actor":"reality_feasibility_breaker","action":"challenge_R1","target":"module_2","verdict":"flagged_fatal","evidence":"src/handler.ts:42 in-memory state"}
 {"ts":"2026-11-30T10:09:00Z","stage":"gate2","actor":"human","action":"approve_skeleton","target":"all_modules","verdict":"approved","evidence":"Gate 2 option (a)"}
 ```
 Validate with `node <skill>/scripts/validate_plan.mjs <plan.md> --tier deep --check-trace <planning-trace.jsonl>`.
@@ -80,16 +81,16 @@ Validate with `node <skill>/scripts/validate_plan.mjs <plan.md> --tier deep --ch
 ## 5. SSOT Governance, Validator & Execution Handoff (Stage 5)
 
 1. **Canonical Path & Legacy Supersede Rules**:
-   - If an existing file already owns the active index slot in `GEMINI.md`/`AGENTS.md` (or `.verified-planning.json` `defaultSsotPath`), upgrade it in place *(exception: Level 3 Foundation Collapse in [conflict-reopen.md](conflict-reopen.md) publishes a new versioned SSOT and supersedes the collapsed doc)*; otherwise create `docs/<scope>-master-plan-YYYY.md` (or project-preferred path confirmed at Gate 2).
-   - Never silently delete competing legacy plans, and **never mutate files outside the active workspace**.
-   - On competing workspace plans, insert the `Superseded` notice **AFTER any closing YAML frontmatter `---`** (or on line 1 if no frontmatter exists):
+   - If an existing file already owns the active index slot in `GEMINI.md`/`AGENTS.md`/`CLAUDE.md` (or `.verified-planning.json` `defaultSsotPath`), upgrade it in place *(exception: Level 3 Foundation Collapse in [conflict-reopen.md](conflict-reopen.md) publishes a new versioned SSOT and supersedes the collapsed doc)*; otherwise create `docs/<scope>-master-plan-YYYY.md` (or project-preferred path confirmed at Gate 2).
+   - Never silently delete competing legacy plans, **never mutate files outside the active workspace**, and **never slap `Status: Superseded` onto orthogonal active companion docs** (e.g., an infra inventory or unrelated incident SOP — list non-competing companion docs under `legacyPlanExclude` in `.verified-planning.json` or link them from the SSOT).
+   - On genuinely competing workspace plans, insert the `Superseded` notice **AFTER any closing YAML frontmatter `---`** (or on line 1 if no frontmatter exists):
      `> **Status: Superseded** by [<canonical-file>](<relative-path>) on YYYY-MM-DD. Kept for historical reference only.`
    - If moving legacy files into `docs/archive/`, grep and fix any broken relative Markdown links.
-   - Update `GEMINI.md` / `AGENTS.md` index pointer **only when that file already exists** in the repo (do not fabricate a new `AGENTS.md` unasked).
+   - Update `GEMINI.md` / `AGENTS.md` / `CLAUDE.md` index pointers **only when those files already exist** in the repo (do not fabricate new instruction files unasked).
 2. **Run Structural & Workspace Validator (Hard Gate)**:
-   - Execute `node <skill>/scripts/validate_plan.mjs <plan.md> --tier <lite|standard|deep> [--workspace <repo>] [--sweep-l3] [--config <path>] [--check-trace <jsonl>]` whenever saving a Markdown plan file. Fix every reported error until exit code is `0`.
-   - `--workspace <repo>` verifies local relative links inside the plan, loads repo `.verified-planning.json` (if present), flags competing un-superseded plan files under `docs/`, and flags deferred tracker syncs.
-   - `--sweep-l3` (with `--workspace`) scans active workspace docs/packs for leftover occurrences of backticked `L3` banned terms or `forbiddenTerms`.
+   - Execute `node <skill>/scripts/validate_plan.mjs <plan.md> --tier <lite|standard|deep> [--workspace <repo>] [--strict-workspace] [--sweep-l3] [--sweep-ext .md,.txt,.json] [--config <path>] [--check-trace <jsonl>]` whenever saving a Markdown plan file. Fix every reported error until exit code is `0`.
+   - `--workspace <repo>` verifies local relative links inside the plan (rejecting workspace-escaping traversals while ignoring site-root web routes `/...`), loads repo `.verified-planning.json` (if present), flags competing un-superseded plan files under `docs/` (warning by default; error with `--strict-workspace`), checks deferred/mismatched tracker syncs, and auto-validates `config.traceLogPath` if present.
+   - `--sweep-l3` (with `--workspace`) scans BOTH the validated SSOT itself (outside `L3`/Non-Goals) AND active workspace files (`.md`/`.txt` by default; extendable via `--sweep-ext`) for leftover occurrences of backticked `L3` banned terms or `forbiddenTerms`. For code/template/config files outside `--sweep-ext`, also run `rg`/`grep`.
    - *Validator length floors (non-code chars)*: `220` (`lite`), `900` (`standard`), `2500` (`deep`).
 3. **External Board / Tracker Sync (Graceful Degraded Mode)**:
    - Sync automatically if the project has a bound board/tracker (e.g., `idea-canvas`, GitHub Issues, Linear) AND its MCP/CLI tools are available in the active runtime, keeping card faces concise (2–4 lines), sources cited, and statuses accurate; update the `Tracker Sync` (or `Canvas Sync`) line in the Governance Metadata header.
@@ -97,6 +98,6 @@ Validate with `node <skill>/scripts/validate_plan.mjs <plan.md> --tier deep --ch
 4. **Hard Stop & Hybrid Execution Handoff Protocol**:
    - **Plan-only requests (Default Hard Stop)**: stop immediately after Stage 5 and report: (1) SSOT path + `validate_plan.mjs` exit `0`; (2) tier/escalation & `isolation_mode` + top red-team catches; (3) Phase 0 next actions; (4) open human/L4 items + tracker sync status (`synced | deferred | not_bound`).
    - **Hybrid requests ("Plan AND execute Phase 0 now")**:
-     1. Complete **ALL Stage 5 steps first** (validator exit `0`, `Superseded` banners, existing `GEMINI.md`/`AGENTS.md` index, tracker sync) BEFORE invoking any executor.
+     1. Complete **ALL Stage 5 steps first** (validator exit `0`, `Superseded` banners, existing `GEMINI.md`/`AGENTS.md`/`CLAUDE.md` index, tracker sync) BEFORE invoking any executor.
      2. Under Gate 2 option `(a+)`, proceed immediately ONLY on **low-risk, reversible, internal Phase 0 Agent tasks**; **ALWAYS pause with the expanded Phase 0 table for a 1-line go-ahead before any production, live API, external platform, or irreversible write**.
      3. Execute only unblocked Agent tasks via the user's chosen execution workflow (e.g., `poteto-mode`, `project-iteration-loop`, `orchestrate-projects`, or direct execution), pause cleanly at Owner dependencies, and sync completed Phase 0 task statuses back into the SSOT doc and bound tracker.

@@ -1,21 +1,22 @@
 #!/usr/bin/env node
 /**
  * Structural, evidence-provenance, workspace, L3-sweep, and audit-trace quality gate
- * for verified-planning SSOT deliverables (v1.4.0).
+ * for verified-planning SSOT deliverables (v1.5.0).
  *
  * Usage:
  *   node validate_plan.mjs <plan.md> [--tier lite|standard|deep]
- *     [--workspace <dir>] [--strict-workspace] [--sweep-l3]
+ *     [--workspace <dir>] [--strict-workspace] [--sweep-l3] [--sweep-ext .md,.txt,.json]
  *     [--config <path>] [--check-trace <trace.jsonl>]
  */
 
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, extname, join, relative, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const VALID_TIERS = ["lite", "standard", "deep"];
+const MAX_SWEEP_FILE_BYTES = 4 * 1024 * 1024; // 4MB safety cap per swept file
 
-// Stub / placeholder cells (rejected in L1-L4 ledger, SOP gates, and Acceptance cells)
+// Stub / placeholder cells (rejected in L1-L4 ledger, SOP gates, Acceptance cells, and trace evidence)
 const STUB_CELL = /^(?:待补充|待定|暂定|待确认|无|空|略|tbd|todo|n\/a|na|none|null|ok|-+|--+|—+|\.{2,})$/i;
 
 // Hollow / non-observable acceptance cells (checked ONLY inside Acceptance/DoD columns)
@@ -25,15 +26,21 @@ const VAGUE_OUTCOME_PHRASE = /^(?:确保.{0,8}(?:正常|上线|可用|稳定)|�
 
 // High-risk compliance / ban / migration / legal / privacy / supplement keywords
 const HIGH_RISK_KEYWORDS = /(?:封号|禁词|受限行业|受限品|合规红线|合规资质|违禁|限流|广告审核|私信引流|健康补剂|保健品|膳食营养|功效宣称|功效卖点|\bfda\b|生产迁移|线上迁移|数据库迁移|专利风险|隐私合规|支付通道|医疗宣称|法律风险|\bban\s+risk\b|\baccount\s+suspension\b|\bpolicy\s+violation\b|\bregulated\s+goods\b|\brestricted\s+category\b|\bsupplements?\b|\bhealth\s+claims?\b|\bmedical\s+claims?\b|\bproduction\s+migration\b|\bgdpr\b|\bhipaa\b|\bprivacy\s+compliance\b|\bpayment\s+compliance\b)/i;
-const NEGATED_RISK_CLAUSE = /(?:无|不涉及|不含|并非|排除|不触碰|不在范围|范围外|非目标|跳过|\bno\b|\bnot\b|\bwithout\b|\bzero\b|\bout\s+of\s+scope\b|\bexcluded?\b|\bnon-goal\b|\bnon-|\bskip(?:ped|ping)?\b|\bexempt\b)/i;
+
+// Strict clause negation & retirement recognition
+const EXPLICIT_EXCLUSION_BEFORE = /(?:不涉及|不含|并非|排除|不触碰|不在范围|范围外|非目标|跳过|严禁|禁止|禁用|不用|别用|切勿|无需|彻底退役|已退役|退役|已废弃|废弃|已弃用|弃用|已下线|下线|已移除|移除|已停用|停用|\b(?:not\s+(?:in\s+scope|applicable|included|used|allowed|covered)|never\s+use|do\s+not\s+use|don'?t\s+use|out\s+of\s+scope|excluded?|non-goal|skip(?:ped|ping)?|exempt|prohibited|banned|forbidden|avoid(?:ing)?|retired|deprecated|sunset|discontinued|dropped|removed|(?:zero|no|0)\s+(?:leftover|residual|remaining|active))\b)/i;
+const DIRECT_NEGATOR_IMMEDIATELY_BEFORE = /(?:(?:^|[\s(（])\s*(?:无|非|不)$|\b(?:no|zero|without|not|non)\b(?!-)(?:\s+(?:a|an|the|any|active|external|real|actual|live)){0,2}$)/i;
+const NON_EXCLUDING_IDIOM_BEFORE = /(?:\b(?:do\s+not|don'?t|never|not)\s+(?:skip|avoid|omit|ignore)\b|不要跳过|\bnot\s+only\b|\bzero\s+downtime\b|\bwithout\s+delay\b)/i;
+const GLOBAL_EXCLUSION_AFTER = /(?:permanently\s+skipped|banned\s+from\s+plan|removed\s+from\s+(?:scope|plan)|out\s+of\s+scope|excluded\s+from\s+(?:scope|plan)|not\s+applicable|not\s+in\s+scope|\b(?:is|was|are|were|has\s+been)\s+(?:retired|deprecated|sunset|discontinued|removed|dropped|obsolete)\b|永久跳过|已永久跳过|已移出(?:范围|计划)|不纳入(?:范围|计划)|严禁使用|禁止使用|已禁用|已废止|(?:已于[^，。,;；]{0,24}|已经?|彻底)?(?:退役|废弃|弃用|下线|停用|移除))/i;
+
 const EXCLUSION_HEADING = /^#{1,4}\s+.*(?:exclusions?|non-?goals?|out\s+of\s+scope|非目标|不在范围|范围外|排除项)/i;
 const DRAFT_BANNER_RE = /DRAFT\s*\/\s*UNVERIFIED/i;
 const DRAFT_BANNER_NEGATED = /(?:(?:并非|不是|非)\s*|not\s+|no\s+longer\s+)DRAFT\s*\/\s*UNVERIFIED/i;
 
-// Deep L1 provenance pointer detector (URL, official doc/policy ref, local file/code path, backticked command/symbol, or live probe)
-const L1_PROVENANCE_RE = /(?:https?:\/\/\S+|[\w./-]+\.(?:md|json|jsonl|mjs|js|ts|tsx|py|yml|yaml|liquid|sql|sh|xml|csv|toml|cfg|conf)\b|`[^`]{2,}`|\b(?:docs?|documentation|api|rfc\s*\d+|spec|specification|policy|official|changelog|release\s+notes|logs?|apm|metrics?|telemetry|benchmark|audit|probe|curl|grep|http\s*\d{3}|exit\s*0|doj|search\s+central|webmaster|stripe|aws|gcp|cloudflare|github|postgres(?:ql)?|redis)\b|官方|文档|政策|规范|条款|实测|抓包|日志|源码|代码|接口|庭审|现网|配置|脚本|监测)/i;
+// Concrete Deep L1 provenance pointer
+const L1_PROVENANCE_RE = /(?:https?:\/\/\S+|(?:[\w.-]+\/[\w./-]+\.[a-z0-9]{1,8}|[\w./-]+\.(?:md|json|jsonl|mjs|cjs|py|yml|yaml|liquid|sql|sh|xml|csv|toml|cfg|conf|log))\b|`[^`]*(?:[\/\s]|[\w-]\.(?:md|json|mjs|ts|tsx|py|sh|liquid|sql|xml|yml)|--[a-z])[^`]*`|\b(?:HTTP\s*[1-5]\d{2}|exit\s*0|p(?:50|95|99)\s*(?:=|at|<|>|≤|≥)?\s*\d|RFC\s*\d+|v20\d{2}[-.]\d{2}|APM\s+logs?|Datadog|Search\s+Central|Webmaster|DOJ\s+v\.|official\s+(?:docs?|documentation|policy|spec|changelog)|docs?\s+confirm|changelog|release\s+notes|repo\s+probe|live\s+probe|telemetry|audit\s+log|source\s*:|export\s+confirm)\b|官方(?:文档|政策|条款|规范)?|现网(?:抓包|实测)|实测(?:发现|确认|数据|输出)?|抓包|庭审|源码|日志|来源\s*[:：]|依据\s*[:：]|文档|政策|条款)/i;
 
-// Tech-layer false positive guard for L1-L4 evidence detection (e.g. "CPU L1 cache", "L3 BGP")
+// Tech-layer false positive guard for L1-L4 evidence detection
 const TECH_LAYER_NOISE = /\bL[1-4]\s+(?:cache|switch|router|bgp|tcp|udp|load\s+balancer|network|protocol|forwarding|vlan)\b/i;
 
 function escapeRegex(s) {
@@ -41,21 +48,64 @@ function escapeRegex(s) {
 }
 
 function buildTokenRegex(term) {
-  const esc = escapeRegex(term.trim());
-  if (!esc) return null;
-  const asciiWord = /^[a-zA-Z0-9_.-]+$/.test(term.trim());
-  return asciiWord ? new RegExp(`(?<![a-zA-Z0-9_])${esc}(?![a-zA-Z0-9_])`, "gi") : new RegExp(esc, "gi");
+  const trimmed = String(term || "").trim();
+  if (!trimmed) return null;
+  const esc = escapeRegex(trimmed);
+  const startBound = /^[a-zA-Z0-9_]/.test(trimmed) ? "(?<![a-zA-Z0-9_])" : "";
+  const endBound = /[a-zA-Z0-9_]$/.test(trimmed) ? "(?![a-zA-Z0-9_])" : "";
+  return new RegExp(`${startBound}${esc}${endBound}`, "gi");
 }
 
-function stripLeadingFrontmatter(md) {
-  const m = md.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
-  if (!m) return md;
+/**
+ * Strip inline code spans using matched backtick runs (handles `` `foo` `` properly on a single line).
+ */
+function stripInlineCodeLine(line) {
+  let out = "";
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] === "`") {
+      let run = 1;
+      while (i + run < line.length && line[i + run] === "`") run++;
+      const closeMarker = "`".repeat(run);
+      const endIdx = line.indexOf(closeMarker, i + run);
+      if (endIdx >= 0) {
+        out += " ";
+        i = endIdx + run;
+        continue;
+      }
+    }
+    out += line[i++];
+  }
+  return out;
+}
+
+/**
+ * Validate at least one real calendar YYYY-MM-DD date (supports ISO timestamps; rejects 2099-99-99, 2026-02-30, 2000-00-00).
+ */
+export function hasValidCalendarDate(text) {
+  const re = /(?:^|[^\d])(20[1-3]\d)-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?:[^\d]|$)/g;
+  let m;
+  while ((m = re.exec(String(text || ""))) !== null) {
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const d = Number(m[3]);
+    const dt = new Date(Date.UTC(y, mo - 1, d));
+    if (dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function parseLeadingFrontmatter(md) {
+  const m = String(md || "").match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  if (!m) return { frontmatter: "", body: String(md || ""), lineCount: 0 };
   const lines = m[1].split(/\r?\n/);
   let yamlKeyCount = 0;
   let allowTopLevelSeq = false;
   for (const line of lines) {
     if (!line.trim()) continue;
-    if (/^(?:#{2,6}\s+|\|)/.test(line)) return md;
+    if (/^(?:#{2,6}\s+|\|)/.test(line)) return { frontmatter: "", body: String(md || ""), lineCount: 0 };
     if (/^[a-zA-Z0-9_-]+\s*:/.test(line)) {
       yamlKeyCount++;
       allowTopLevelSeq = /^[a-zA-Z0-9_-]+\s*:\s*(?:#.*)?$/.test(line);
@@ -64,18 +114,21 @@ function stripLeadingFrontmatter(md) {
     } else if (allowTopLevelSeq && /^-\s+/.test(line)) {
       continue;
     } else {
-      return md;
+      return { frontmatter: "", body: String(md || ""), lineCount: 0 };
     }
   }
-  if (yamlKeyCount === 0) return md;
-  return md.slice(m[0].length);
+  if (yamlKeyCount === 0) return { frontmatter: "", body: String(md || ""), lineCount: 0 };
+  const consumed = m[0];
+  const consumedLines = consumed.replace(/\r?\n$/, "").split(/\r?\n/).length;
+  return { frontmatter: m[1], body: md.slice(consumed.length), lineCount: consumedLines };
 }
 
-/**
- * CommonMark line-by-line fenced code block stripper.
- */
-export function stripFencedCodeBlocks(md) {
-  const lines = md.split(/\r?\n/);
+function stripLeadingFrontmatter(md) {
+  return parseLeadingFrontmatter(md).body;
+}
+
+export function stripFencedCodeBlocks(md, preserveLineNumbers = false) {
+  const lines = String(md || "").split(/\r?\n/);
   const out = [];
   let inFence = false;
   let fenceChar = "";
@@ -94,10 +147,12 @@ export function stripFencedCodeBlocks(md) {
         inFence = true;
         fenceChar = marker[0];
         fenceLen = marker.length;
+        if (preserveLineNumbers) out.push("");
         continue;
       }
       out.push(line);
     } else {
+      if (preserveLineNumbers) out.push("");
       const closeRe = new RegExp(`^ {0,3}${fenceChar}{${fenceLen},}[ \\t]*$`);
       if (closeRe.test(line)) {
         inFence = false;
@@ -109,9 +164,12 @@ export function stripFencedCodeBlocks(md) {
   return out.join("\n");
 }
 
-/**
- * Pipe-aware GFM table row splitter: respects backslash-escaped pipes (\|) and inline code spans (`a | b`).
- */
+function blankFrontmatterAndFencesPreserveLines(rawMd) {
+  const { body, lineCount } = parseLeadingFrontmatter(String(rawMd || "").replace(/^\uFEFF/, ""));
+  const blankPrefix = lineCount > 0 ? Array(lineCount).fill("").join("\n") + "\n" : "";
+  return blankPrefix + stripFencedCodeBlocks(body, true);
+}
+
 export function splitTableRow(line) {
   const trimmed = line.trim();
   const cells = [];
@@ -157,9 +215,6 @@ function isGfmSeparatorLine(line) {
   return /^\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)+\|?$/.test(t);
 }
 
-/**
- * Parse all GFM tables (with or without outer pipes, single or multi-hyphen separators).
- */
 export function parseMarkdownTables(text) {
   const lines = text.split(/\r?\n/);
   const tables = [];
@@ -192,27 +247,54 @@ export function parseMarkdownTables(text) {
   return tables;
 }
 
-function hasTopDraftBanner(text) {
-  const body = stripLeadingFrontmatter(text);
-  const lines = body.split(/\r?\n/);
+function getTopPreambleLines(bodyText, maxLines = 8) {
+  const lines = stripFencedCodeBlocks(bodyText).split(/\r?\n/);
   const preamble = [];
   for (const raw of lines) {
     const l = raw.trim();
     if (!l) continue;
     if (/^#{2,6}\s+/.test(l) || isGfmSeparatorLine(l) || (l.startsWith("|") && l.endsWith("|"))) break;
     preamble.push(l);
-    if (preamble.length >= 6) break;
+    if (preamble.length >= maxLines) break;
   }
-  const topBlock = preamble.join("\n").slice(0, 500);
+  return preamble;
+}
+
+/**
+ * Detect a prominent top DRAFT / UNVERIFIED banner (ignores inline-code explanatory mentions like `` `DRAFT / UNVERIFIED` ``).
+ */
+export function hasTopDraftBanner(text) {
+  const body = stripLeadingFrontmatter(String(text || "").replace(/^\uFEFF/, ""));
+  const topBlock = getTopPreambleLines(body, 6)
+    .map((l) => stripInlineCodeLine(l))
+    .join("\n")
+    .slice(0, 500);
   if (!DRAFT_BANNER_RE.test(topBlock)) return false;
   if (DRAFT_BANNER_NEGATED.test(topBlock)) return false;
   return true;
 }
 
 /**
- * Filter out Non-Goals / Exclusions sections and L3 falsified/skip entries so negative memory
- * does not trigger active-plan risk or forbidden-term violations.
+ * Check ONLY YAML frontmatter `status:` (stripping inline `#` comments, supporting CJK) or top preamble
+ * for a non-negated Superseded / Terminated / Archived / Deprecated / DRAFT banner.
  */
+export function hasTopSupersededOrDraftBanner(rawMd) {
+  const { frontmatter, body } = parseLeadingFrontmatter(String(rawMd || "").replace(/^\uFEFF/, ""));
+  if (frontmatter) {
+    for (const fmLine of frontmatter.split(/\r?\n/)) {
+      const cleanFm = fmLine.replace(/\s+#.*$/, "").trim();
+      if (/^status\s*:\s*["']?(?:superseded|terminated|archived|deprecated|draft|已废止|已替代|已归档)["']?\s*$/i.test(cleanFm)) {
+        return true;
+      }
+    }
+  }
+  if (hasTopDraftBanner(body)) return true;
+  const preambleLines = getTopPreambleLines(body, 8);
+  const TOP_STATUS_RE =
+    /^(?:>\s*)?(?:[^\p{L}\p{N}\s]{1,4}\s*)?(?:\*\*)?(?:Status|状态)(?:\*\*)?\s*[:：]\s*(?:\*\*)?\s*(?:(?:Superseded|Terminated|Archived|Deprecated)\b|已废止|已替代|已归档)/iu;
+  return preambleLines.some((l) => TOP_STATUS_RE.test(l));
+}
+
 function stripExclusionAndL3Lines(text) {
   const lines = text.split(/\r?\n/);
   const kept = [];
@@ -222,7 +304,7 @@ function stripExclusionAndL3Lines(text) {
   let l3Level = 0;
   const L3_SKIP_LINE = /^(?:>\s*)?(?:[-*+]\s+|\d+[.)]\s+|\|\s*)?(?:[*_`\[\]\s]|[^\p{L}\p{N}\s]){0,8}L3\b/iu;
   const L3_HEADING = /^#{3,4}\s+(?:[*_`\[\]\s]|[^\p{L}\p{N}\s]){0,8}L3\b/iu;
-  const L3_DISPOSITION_SKIP = /(?:permanently\s+skipped|skipped|dropped|rejected|falsified|prohibited|deprecated|banned\s+from\s+plan|永久跳过|已跳过|已证伪|放弃|严禁|禁用|不采用|不建|退役|纠偏)/i;
+  const L3_DISPOSITION_SKIP = /(?:permanently\s+skipped|skipped|dropped|rejected|falsified|prohibited|deprecated|banned\s+from\s+plan|overturned|changed\s+to|replaced\s+(?:by|with)|switched\s+to|migrated\s+to|originally\s+(?:planned|considered)|永久跳过|已跳过|已证伪|放弃|严禁|禁用|不采用|不建|退役|纠偏|推翻|改为|替换为|改用|切换为|原计划)/i;
 
   for (let idx = 0; idx < lines.length; idx++) {
     const line = lines[idx];
@@ -250,32 +332,61 @@ function stripExclusionAndL3Lines(text) {
   return kept;
 }
 
-function hasUnnegatedPatternMatch(text, regex) {
-  const kept = stripExclusionAndL3Lines(text).map((x) => x.line).join("\n");
-  const GLOBAL_EXCLUSION_AFTER = /(?:permanently\s+skipped|banned\s+from\s+plan|removed\s+from\s+(?:scope|plan)|out\s+of\s+scope|excluded\s+from\s+(?:scope|plan)|永久跳过|已永久跳过|已移出(?:范围|计划)|不纳入(?:范围|计划)|严禁使用|禁止使用)/i;
+function isMatchNegatedInClause(line, matchIndex, matchLength, isStructuredData = false) {
+  if (isStructuredData) return false;
+  const beforeRaw = line.slice(Math.max(0, matchIndex - 110), matchIndex);
+  // Split on pipes, sentence terminators (including ASCII "." followed by space/EOL), and contrastive pivots
+  const sentenceBefore = beforeRaw.split(/[\n|。；;!！?？]|\.(?=\s|$)/).pop() || "";
+  const pivotedBefore =
+    sentenceBefore
+      .split(/(?:\b(?:but|however|yet|instead|rather|then|so\s+(?:deploy|use|run|enable|ship|adopt|execute))\b|但是|不过|而是|然后|直接|仅|只|改用|改为|所以(?:部署|上线|使用|采用|执行))/i)
+      .pop() || "";
+  const clauseBefore = pivotedBefore.replace(/[`*_~]/g, "").replace(/["'「『“（(\s]+$/, " ").trimEnd();
+
+  const afterRaw = line.slice(matchIndex + matchLength, Math.min(line.length, matchIndex + matchLength + 110));
+  const clauseAfter = (afterRaw.split(/[\n|。；;!！?？]|\.(?=\s|$)/)[0] || "").replace(/[`*_~]/g, "");
+
+  // Reject double negations ("do not skip GDPR") & non-excluding idioms ("not only", "zero downtime", "without delay")
+  if (NON_EXCLUDING_IDIOM_BEFORE.test(clauseBefore)) {
+    return GLOBAL_EXCLUSION_AFTER.test(clauseAfter);
+  }
+  // If comma precedes a distinct positive action verb ("无需审批，执行生产迁移" / "confirm zero leftover lint warnings, run migration"), don't bleed negation across the comma
+  const lastCommaIdx = Math.max(clauseBefore.lastIndexOf(","), clauseBefore.lastIndexOf("，"));
+  const effectiveBefore =
+    lastCommaIdx >= 0 && /(?:执行|部署|上线|跑|做|开启|启用|\b(?:execute|run|deploy|ship|launch|enable|start|migrate)\b)/i.test(clauseBefore.slice(lastCommaIdx + 1))
+      ? clauseBefore.slice(lastCommaIdx + 1)
+      : clauseBefore;
+
+  if (EXPLICIT_EXCLUSION_BEFORE.test(effectiveBefore)) return true;
+  if (DIRECT_NEGATOR_IMMEDIATELY_BEFORE.test(effectiveBefore)) return true;
+  if (GLOBAL_EXCLUSION_AFTER.test(clauseAfter)) return true;
+  return false;
+}
+
+function findUnnegatedPatternMatch(text, regex) {
+  const activeLines = stripExclusionAndL3Lines(text);
   const re = new RegExp(regex.source, "gi");
-  let m;
-  while ((m = re.exec(kept)) !== null) {
-    const windowBefore = kept.slice(Math.max(0, m.index - 120), m.index);
-    const clauseBefore = windowBefore.split(/[\n。；;!！?？]/).pop() || "";
-    const windowAfter = kept.slice(m.index + m[0].length, Math.min(kept.length, m.index + m[0].length + 100));
-    const clauseAfter = windowAfter.split(/[\n。；;!！?？]/)[0] || "";
-    if (!NEGATED_RISK_CLAUSE.test(clauseBefore) && !GLOBAL_EXCLUSION_AFTER.test(clauseAfter)) {
-      return m[0];
+  for (const { line, lineNumber } of activeLines) {
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(line)) !== null) {
+      if (!isMatchNegatedInClause(line, m.index, m[0].length, false)) {
+        return { match: m[0], lineNumber };
+      }
     }
   }
   return null;
 }
 
 function hasUnnegatedHighRisk(text, extraKeywords = []) {
-  const hit = hasUnnegatedPatternMatch(text, HIGH_RISK_KEYWORDS);
-  if (hit) return hit;
+  const hit = findUnnegatedPatternMatch(text, HIGH_RISK_KEYWORDS);
+  if (hit) return hit.match;
   for (const kw of extraKeywords) {
     if (typeof kw !== "string" || kw.trim().length < 2) continue;
     const re = buildTokenRegex(kw);
     if (!re) continue;
-    const customHit = hasUnnegatedPatternMatch(text, re);
-    if (customHit) return customHit;
+    const customHit = findUnnegatedPatternMatch(text, re);
+    if (customHit) return customHit.match;
   }
   return null;
 }
@@ -289,7 +400,7 @@ function isSubstantiveBody(body) {
   return cleaned.replace(/\s+/g, "").length >= 6;
 }
 
-// Shared column/heading classification patterns (used consistently across Section A, C, D, E so tables are never misclassified)
+// Shared column/heading classification patterns
 const ID_HDR = /(?:\b(?:id|task\s*id)\b|编号|序号|排序|任务号|#)/i;
 const STATUS_HDR = /(?:\bstatus\b|状态)/i;
 const ACTION_HDR = /(?:\b(?:action|task|deliverable|description|steps?)\b|动作|任务|交付|内容|改动|工作|具体)/i;
@@ -331,9 +442,6 @@ function isLikelyBrokenTaskTable(tbl) {
   return hasAct && hasOwn && !EVIDENCE_LEDGER_HEADING_RE.test(tbl.heading);
 }
 
-/**
- * Extract substantive, distinct L1..L4 ledger entries + their bodies for provenance & L3 sweep checks.
- */
 function findEvidenceTiers(text, tables) {
   const found = new Map();
   const tierBodies = { L1: [], L2: [], L3: [], L4: [] };
@@ -341,7 +449,7 @@ function findEvidenceTiers(text, tables) {
   const LEVEL_COL_HDR = /(?:\b(?:level|tier|evidence)\b|分级|层级|等级|证据)/i;
   const L4_VERDICT_CELL = /(?:\badopt\b.*(?:\biterate\b|\breject\b)|采纳.*(?:迭代|淘汰)|保留.*(?:调整|砍掉))/i;
 
-  // 1. Markdown tables
+  // 1. Markdown tables (join non-level cells with "; " so separate columns stay clause-isolated!)
   tables.forEach((tbl, tblIdx) => {
     if (isStructuredTaskTableHeader(tbl) || isLikelyBrokenTaskTable(tbl)) return;
     const isNonLedgerL4Table =
@@ -363,7 +471,7 @@ function findEvidenceTiers(text, tables) {
       if (!m) continue;
       if (TECH_LAYER_NOISE.test(cell)) continue;
       if (/\bL[1-4]\s*[–—\-~]\s*L[1-4]\b/i.test(cell)) continue;
-      const otherCells = row.filter((_, idx) => idx !== lvlIdx).join(" ").trim();
+      const otherCells = row.filter((_, idx) => idx !== lvlIdx).join("; ").trim();
       if (isSubstantiveBody(otherCells)) {
         const lvl = m[1].toUpperCase();
         if (!found.has(lvl)) found.set(lvl, `table:${tbl.startLine}:${rIdx}`);
@@ -376,7 +484,7 @@ function findEvidenceTiers(text, tables) {
 
   const lines = text.split(/\r?\n/);
 
-  // 2. H3-H4 tier subheadings ("### L1 · Verified Truth", rejecting compound IDs like "### L4-1")
+  // 2. H3-H4 tier subheadings (skips table headers/separators & rejects stub tables)
   for (let i = 0; i < lines.length; i++) {
     const hm = lines[i].trim().match(/^#{3,4}\s+(?:[*_`\[\]\s]|[^\p{L}\p{N}\s]){0,8}(L[1-4])(?![-_.]\d)\b(?![–—\-~]\s*L[1-4])/u);
     if (!hm || TECH_LAYER_NOISE.test(lines[i])) continue;
@@ -385,6 +493,17 @@ function findEvidenceTiers(text, tables) {
       const next = lines[j].trim();
       if (!next) continue;
       if (/^#{1,4}\s+/.test(next)) break;
+      if (isGfmSeparatorLine(next)) continue;
+      if (j + 1 < lines.length && isGfmSeparatorLine(lines[j + 1])) continue;
+      const tblRow = splitTableRow(next);
+      if (tblRow) {
+        const substantiveCells = tblRow.filter((c) => isSubstantiveBody(c));
+        if (substantiveCells.length > 0) {
+          if (!found.has(lvl)) found.set(lvl, `heading:${i}`);
+          tierBodies[lvl].push(substantiveCells.join("; "));
+        }
+        continue;
+      }
       const body = next.replace(/^(?:>\s*)?(?:[-*+]\s+|\d+[.)]\s+)/, "").trim();
       if (isSubstantiveBody(body)) {
         if (!found.has(lvl)) found.set(lvl, `heading:${i}`);
@@ -393,7 +512,7 @@ function findEvidenceTiers(text, tables) {
     }
   }
 
-  // 3. Structured lines (rejecting compound IDs like "- **L1-1**")
+  // 3. Structured lines
   const usedLineIndices = new Set();
   for (let i = 0; i < lines.length; i++) {
     const rawLine = lines[i].trim();
@@ -419,41 +538,79 @@ function findEvidenceTiers(text, tables) {
 }
 
 /**
- * Extract banned/overturned backticked tokens from L3 entries without grabbing replacement terms
- * that appear after "->" / "changed to" / "use ... instead".
+ * Extract banned/overturned backticked tokens from L3 entries with high precision.
  */
 export function extractL3BannedTokens(l3Entries) {
   const GENERIC_SKIP = new Set([
     "l1", "l2", "l3", "l4", "ssot", "sop", "dod", "n/a", "ok", "done", "true", "false",
     "adopt", "iterate", "reject", "kill", "lite", "standard", "deep", "stage", "phase", "mode",
     "draft", "unverified", "superseded", "deferred", "synced", "not_bound",
+    "staging", "prod", "production", "dev", "development", "local", "canary",
   ]);
-  const BANNED_CLAUSE_RE = /(?:falsified|deprecated|retired|banned|prohibited|skipped|dropped|rejected|overturned|removed|originally\s+planned|voids?|证伪|退役|禁用|严禁|禁止|跳过|放弃|推翻|废弃|纠偏|移除|原计划)/i;
-  const REPLACEMENT_SPLIT_RE = /(?:->|→|=>|\b(?:changed\s+to|replaced\s+(?:by|with)|switched\s+to|migrated\s+to|use\s+.{0,30}\s+instead|instead\s+use)\b|改为|替换为|改用|切换为)/i;
+  const NUMERIC_OR_UNIT_RE = /^[+-<>≤≥~=]*\s*\$?\d+(?:[.,–—\-/]\d+)*(?:\s*(?:%|ms|s|sec|min|m|h|hr|hrs|d|days?|wk|wks|px|kb|mb|gb|x|×))?$/i;
+  const HTTP_CODE_RE = /^HTTP\s*[1-5]\d{2}$/i;
+  const FILE_PATH_RE = /(?:\/|\\|\.(?:ts|tsx|js|jsx|mjs|cjs|py|md|txt|json|jsonl|yaml|yml|sh|sql|html|css|liquid|xml|csv|toml))$/i;
+  const BANNED_CLAUSE_RE = /(?:falsified|deprecated|retired|banned|prohibited|skipped|dropped|rejected|overturned|removed|originally\s+(?:planned|considered)|voids?|replaces?|supersedes?|instead\s+of|do\s+not\s+use|don'?t\s+use|never\s+use|stop\s+using|不再使用|证伪|退役|禁用|严禁|禁止|跳过|放弃|推翻|废弃|纠偏|移除|原计划|替代|取代|停用|淘汰)/i;
+  const EXPLICIT_REPLACEMENT_AFTER = /(?:\b(?:changed?\s+to|replaced?\s+(?:by|with)|switched?\s+to|migrated?\s+to|recommended?\s+to\s+use|use\s+.{0,40}\s+instead|instead\s+use)\b|改为|替换为|改用|切换为|推荐使用|建议改用|请用)/i;
+  const REPLACES_DEPRECATED_RE = /(?:`[^`]+`\s*(?:\([^)]+\)|（[^）]+）)?\s*(?:replaces?|supersedes?)\s+(?:deprecated|retired|banned|legacy|old)?\s*|use\s+`[^`]+`\s*(?:\([^)]+\)|（[^）]+）)?\s*instead\s+of\s+(?:deprecated|retired|banned|legacy|old)?\s*|改用\s*`[^`]+`\s*(?:替代|取代)\s*)/i;
+  const SUBJECT_PREFIX_RE = /^(?:for|on|in|about|regarding)\s+`[^`]+`\s*[,，]\s*|(?:针对|对于|对)\s*`[^`]+`\s*(?:而言)?\s*[,，]?\s*/i;
+  const PROBE_CMD_RE = /(?:verified|confirmed|probed|checked|tested|observed)\s+(?:via|with|using|by|in)\s+`[^`]+`/gi;
+  const PAREN_RECOMMENDATION_RE = /[（(]\s*(?:(?:推荐|建议)?(?:使用|改用)|(?:use|prefer|switch\s+to|migrate\s+to|see)\b)[^）)]*[）)]/gi;
+  const POSITIVE_CONTINUATION_SPLIT = /(?:,\s*(?:keeping|retaining|preserving)\b|，\s*(?:保留|继续使用))/i;
   const tokens = new Set();
 
-  for (const entry of l3Entries || []) {
-    const clauses = String(entry).split(/[;；。\n]+/);
-    for (const clause of clauses) {
-      if (!BANNED_CLAUSE_RE.test(clause)) continue;
-      // Only take the pre-replacement half so new replacement APIs/schemas are never treated as banned!
-      const preReplacement = clause.split(REPLACEMENT_SPLIT_RE)[0] || "";
-      for (const m of preReplacement.matchAll(/`([^`]{3,64})`/g)) {
-        const tok = m[1].trim();
-        if (!tok || tok.includes(" ") && tok.length > 40) continue;
-        if (/^\d{4}-\d{2}-\d{2}$/.test(tok) || /^\d+(?:\.\d+)?%?$/.test(tok)) continue;
-        if (GENERIC_SKIP.has(tok.toLowerCase())) continue;
-        tokens.add(tok);
+  function addToken(rawTok) {
+    const tok = String(rawTok || "").trim();
+    if (tok.length < 3 || (tok.includes(" ") && tok.length > 40)) return;
+    if (/^\d{4}-\d{2}-\d{2}/.test(tok)) return;
+    if (NUMERIC_OR_UNIT_RE.test(tok) || HTTP_CODE_RE.test(tok)) return;
+    if (FILE_PATH_RE.test(tok) || tok.includes("/")) return;
+    if (GENERIC_SKIP.has(tok.toLowerCase())) return;
+    tokens.add(tok);
+  }
+
+  for (const rawEntry of l3Entries || []) {
+    // Strip bold/underline wrappers around backticks (`**\`foo\`**` -> `` `foo` ``)
+    const entry = String(rawEntry)
+      .replace(/\*\*(`[^`]+`)\*\*/g, "$1")
+      .replace(/__(`[^`]+`)__/g, "$1")
+      .replace(PROBE_CMD_RE, " ")
+      .replace(PAREN_RECOMMENDATION_RE, " ");
+
+    // First check explicit structured directive ("Banned: `tok1`, `tok2`"), stripping any replacement tail!
+    for (const dm of entry.matchAll(/(?:\b(?:banned|forbidden|overturned)\b|禁用|禁词)\s*[:：]\s*([^\n;；。]+)/gi)) {
+      const preRep = dm[1].split(EXPLICIT_REPLACEMENT_AFTER)[0] || "";
+      for (const tm of preRep.matchAll(/`([^`]{3,64})`/g)) {
+        addToken(tm[1]);
+      }
+    }
+
+    const clauses = entry.split(/[;；。\n]+/);
+    for (const rawClause of clauses) {
+      if (!BANNED_CLAUSE_RE.test(rawClause)) continue;
+      let segment = rawClause.trim().replace(SUBJECT_PREFIX_RE, "");
+
+      // Pattern A: "`NewSafeAPI` replaces [deprecated] `OldBannedAPI`" / "Use `Organization` (Schema.org) instead of `LocalBusiness`"
+      const repMatch = segment.match(REPLACES_DEPRECATED_RE);
+      if (repMatch) {
+        const deprecatedSide = (segment.slice(repMatch.index + repMatch[0].length).split(POSITIVE_CONTINUATION_SPLIT)[0] || "").trim();
+        for (const tm of deprecatedSide.matchAll(/`([^`]{3,64})`/g)) {
+          addToken(tm[1]);
+        }
+        continue;
+      }
+
+      // Pattern B: strip replacement side & positive continuations, keep banned side
+      segment = (segment.split(EXPLICIT_REPLACEMENT_AFTER)[0] || "").split(POSITIVE_CONTINUATION_SPLIT)[0] || "";
+      for (const tm of segment.matchAll(/`([^`]{3,64})`/g)) {
+        addToken(tm[1]);
       }
     }
   }
   return [...tokens];
 }
 
-/**
- * Identify Section E L4 Causal Verification tables and sections.
- */
-function findL4VerdictTablesAndSections(text, tables, evidenceTableIndices) {
+function findL4VerdictTablesAndSections(text, tables, evidenceTableIndices, sopTableIndices) {
   const ADOPT_RE = /\b(?:adopt|keep|scale|ship|promote)\b|采纳|保留(?:放大)?|放量|推广|继续/i;
   const ITERATE_RE = /\b(?:iterate|revise|tune|adjust|tweak|refine)\b|迭代|调优|微调|调整|优化|修正/i;
   const REJECT_RE = /\b(?:reject|kill|drop|sunset|rollback|revert|stop)\b|淘汰|放弃|砍掉|止损|下线|回滚/i;
@@ -466,23 +623,23 @@ function findL4VerdictTablesAndSections(text, tables, evidenceTableIndices) {
 
   const EVIDENCE_LEDGER_HDR = /(?:\b(?:level|tier)\b|证据层级|证据等级|分级|层级)/i;
   tables.forEach((tbl, idx) => {
+    if (sopTableIndices.has(idx)) return;
     const hdrText = tbl.headers.join(" ");
     if (evidenceTableIndices.has(idx) && !hasTriplet(hdrText)) return;
     if (EVIDENCE_LEDGER_HDR.test(hdrText) && !hasTriplet(hdrText)) return;
-    const isTaskTbl = isStructuredTaskTableHeader(tbl);
+    if (isStructuredTaskTableHeader(tbl)) return;
+
     const substantiveRows = tbl.rows.filter((r) => isSubstantiveBody(r.join(" ")));
     const isL4Table = L4_TABLE_HDR_RE.test(hdrText) || (L4_HEADING_RE.test(tbl.heading) && !EVIDENCE_LEDGER_HEADING_RE.test(tbl.heading));
-    if (!isTaskTbl && isL4Table && hasTriplet(hdrText)) {
+    if (isL4Table && hasTriplet(hdrText)) {
       l4TableIndices.add(idx);
       if (substantiveRows.length >= 1) validL4Found = true;
       return;
     }
     if (substantiveRows.length >= 1) {
       const rowText = substantiveRows.map((r) => r.join(" ")).join("\n");
-      if (!isTaskTbl && L4_HEADING_RE.test(tbl.heading) && !EVIDENCE_LEDGER_HEADING_RE.test(tbl.heading) && hasTriplet(rowText)) {
+      if (L4_HEADING_RE.test(tbl.heading) && !EVIDENCE_LEDGER_HEADING_RE.test(tbl.heading) && hasTriplet(rowText)) {
         l4TableIndices.add(idx);
-        validL4Found = true;
-      } else if (/(?:adopt\s*\/\s*iterate\s*\/\s*reject|保留.*迭代.*淘汰)/i.test(rowText) && /复测|REPORT|因果|对照组|DiD|hypothesis|verdict/i.test(rowText)) {
         validL4Found = true;
       }
     }
@@ -518,11 +675,12 @@ function findL4VerdictTablesAndSections(text, tables, evidenceTableIndices) {
   return { validL4Found, l4TableIndices };
 }
 
-/**
- * Load optional project-level .verified-planning.json configuration.
- */
 export function loadProjectConfig(configPath) {
   if (!configPath || !existsSync(configPath)) return null;
+  const st = statSync(configPath);
+  if (!st.isFile()) {
+    throw new Error(`Config path is not a regular file: ${configPath}`);
+  }
   const raw = readFileSync(configPath, "utf8");
   const parsed = JSON.parse(raw);
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -531,16 +689,68 @@ export function loadProjectConfig(configPath) {
   return parsed;
 }
 
+function findRepoRoot(startDir) {
+  let cur = resolve(startDir);
+  try {
+    cur = realpathSync(cur);
+  } catch {
+    // Keep logical path if realpath fails
+  }
+  for (let i = 0; i < 12; i++) {
+    if (existsSync(join(cur, ".verified-planning.json")) || existsSync(join(cur, ".git"))) {
+      return cur;
+    }
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return resolve(startDir);
+}
+
+function isValidTraceEvidence(ev) {
+  if (typeof ev !== "string") return false;
+  const cleaned = ev.trim();
+  return cleaned.length >= 4 && !STUB_CELL.test(cleaned);
+}
+
+function compareTraceTimestamps(tsA, tsB) {
+  const isDateOnlyA = /^\d{4}-\d{2}-\d{2}$/.test(tsA.trim());
+  const isDateOnlyB = /^\d{4}-\d{2}-\d{2}$/.test(tsB.trim());
+  if (isDateOnlyA || isDateOnlyB) {
+    const dA = tsA.trim().slice(0, 10);
+    const dB = tsB.trim().slice(0, 10);
+    return dA < dB ? -1 : dA > dB ? 1 : 0;
+  }
+  const pA = Date.parse(tsA);
+  const pB = Date.parse(tsB);
+  if (!Number.isFinite(pA) || !Number.isFinite(pB)) return 0;
+  return pA < pB ? -1 : pA > pB ? 1 : 0;
+}
+
 /**
  * Validate optional process audit trail JSONL file (planning-trace.jsonl).
+ * Strictly enforces ISO/calendar dates, single-stage names, non-stub evidence, >=2 distinct critic roles
+ * (including labeled sequential_fallback:<role>), final Gate 2 human approval, and monotonic ordering.
  */
-export function validateTraceLog(tracePath, tier = "deep", isDraft = false) {
+export function validateTraceLog(tracePath, tier = "deep") {
   const errors = [];
   const warnings = [];
   if (!existsSync(tracePath)) {
     return { ok: false, entries: 0, errors: [`TRACE_NOT_FOUND: ${tracePath}`], warnings };
   }
-  const lines = readFileSync(tracePath, "utf8").split(/\r?\n/);
+  let raw;
+  try {
+    const st = statSync(tracePath);
+    if (!st.isFile()) {
+      return { ok: false, entries: 0, errors: [`TRACE_UNREADABLE: ${tracePath} is not a regular file.`], warnings };
+    }
+    raw = readFileSync(tracePath, "utf8");
+  } catch (err) {
+    return { ok: false, entries: 0, errors: [`TRACE_UNREADABLE: ${err.message}`], warnings };
+  }
+
+  const STRICT_TS_RE = /^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d))?$/;
+  const lines = raw.split(/\r?\n/);
   const records = [];
   for (let i = 0; i < lines.length; i++) {
     const trimmed = lines[i].trim();
@@ -556,41 +766,94 @@ export function validateTraceLog(tracePath, tier = "deep", isDraft = false) {
       errors.push(`TRACE_INVALID_RECORD: line ${i + 1} must be a JSON object.`);
       continue;
     }
+    let missingReq = false;
     for (const reqKey of ["ts", "stage", "actor", "action", "verdict"]) {
       if (typeof obj[reqKey] !== "string" || !obj[reqKey].trim()) {
         errors.push(`TRACE_MISSING_FIELD: line ${i + 1} missing non-empty string "${reqKey}".`);
+        missingReq = true;
       }
     }
-    if (typeof obj.ts === "string" && !/(?:^|[^\d])20\d{2}-\d{2}-\d{2}(?:[^\d]|$)/.test(obj.ts)) {
-      warnings.push(`TRACE_NON_ISO_TS: line ${i + 1} ts "${obj.ts}" lacks YYYY-MM-DD date.`);
+    if (missingReq) continue;
+    const cleanTs = obj.ts.trim();
+    const isValidTs = STRICT_TS_RE.test(cleanTs) && hasValidCalendarDate(cleanTs) && Number.isFinite(Date.parse(cleanTs));
+    if (!isValidTs) {
+      errors.push(`TRACE_INVALID_DATE: line ${i + 1} ts "${obj.ts}" must be a valid YYYY-MM-DD or ISO-8601 timestamp.`);
     }
-    records.push(obj);
+    records.push({ ...obj, tsValid: isValidTs, lineNum: i + 1 });
   }
 
   if (records.length === 0) {
     errors.push(`TRACE_EMPTY: ${tracePath} contains zero valid trace entries.`);
-  } else if (tier === "deep" && !isDraft) {
-    const hasStage1Neg = records.some(
+  } else if (tier === "deep") {
+    const SKIPPED_OR_NEG_VERDICT = /^(?:skip|bypass|none|ignore|unapprov|reject|fail|todo|tbd|n\/a|pending|defer|not[_ -]?run)/i;
+    const POSITIVE_GATE2_VERDICT = /^(?:approved|confirmed|tweak_approved)$/i;
+    const HUMAN_ACTOR = /^(?:human|owner|user)$/i;
+    const CRITIC_ACTOR = /^(?:fact_policy_hunter|reality_feasibility_breaker|strategy_skeptic|sequential_fallback:(?:fact_policy_hunter|reality_feasibility_breaker|strategy_skeptic)|critic[-_]\w+)$/i;
+
+    const stage1NegRecords = records.filter(
       (r) =>
-        /stage\s*1|search/i.test(r.stage) &&
-        /(?:negative|disconfirm|ban|policy|deprecation|red[_-]?line|probe)/i.test(`${r.action} ${r.verdict}`)
+        /^stage\s*1$/i.test(r.stage.trim()) &&
+        /(?:negative|disconfirm|ban|policy|deprecation|red[_-]?line|probe)/i.test(r.action) &&
+        !SKIPPED_OR_NEG_VERDICT.test(r.verdict.trim()) &&
+        isValidTraceEvidence(r.evidence)
     );
-    const hasStage3Critic = records.some(
+
+    const stage3CriticRecords = records.filter(
       (r) =>
-        /stage\s*3|red[_-]?team|critic/i.test(r.stage) ||
-        /fact_policy_hunter|reality_feasibility_breaker|strategy_skeptic/i.test(r.actor)
+        /^stage\s*3$/i.test(r.stage.trim()) &&
+        CRITIC_ACTOR.test(r.actor.trim()) &&
+        !SKIPPED_OR_NEG_VERDICT.test(r.verdict.trim()) &&
+        isValidTraceEvidence(r.evidence)
     );
-    const hasGate2 = records.some(
-      (r) => /gate\s*2/i.test(r.stage) && /approved|confirmed|tweak_approved/i.test(r.verdict)
+    // Normalize sequential_fallback:<role> -> <role> so duplicating one role never counts as 2 distinct critics!
+    const distinctCritics = new Set(
+      stage3CriticRecords.map((r) => r.actor.trim().toLowerCase().replace(/^sequential_fallback:/, ""))
     );
-    if (!hasStage1Neg) {
-      errors.push(`TRACE_MISSING_STAGE1_DISCONFIRMATION: Deep trace requires >=1 Stage 1 negative/disconfirmation search or probe record.`);
+
+    const allGate2Records = records.filter((r) => /^gate\s*2$/i.test(r.stage.trim()));
+    const finalGate2 = allGate2Records.length > 0 ? allGate2Records[allGate2Records.length - 1] : null;
+    const hasValidFinalGate2 =
+      Boolean(finalGate2) &&
+      HUMAN_ACTOR.test(finalGate2.actor.trim()) &&
+      POSITIVE_GATE2_VERDICT.test(finalGate2.verdict.trim()) &&
+      isValidTraceEvidence(finalGate2.evidence);
+
+    if (stage1NegRecords.length === 0) {
+      errors.push(
+        `TRACE_MISSING_STAGE1_DISCONFIRMATION: Deep trace requires >=1 stage1 negative/disconfirmation search record with non-skipped verdict and substantive evidence.`
+      );
     }
-    if (!hasStage3Critic) {
-      errors.push(`TRACE_MISSING_STAGE3_CRITIC: Deep trace requires >=1 Stage 3 adversarial critic record.`);
+    if (distinctCritics.size < 2) {
+      errors.push(
+        `TRACE_MISSING_STAGE3_CRITIC: Deep trace requires >=2 distinct stage3 critic roles (e.g. fact_policy_hunter + reality_feasibility_breaker, or distinct sequential_fallback:<role>) with non-skipped verdict and substantive evidence.`
+      );
     }
-    if (!hasGate2) {
-      errors.push(`TRACE_MISSING_GATE2_APPROVAL: Deep trace requires >=1 Gate 2 human approval record.`);
+    if (!hasValidFinalGate2) {
+      errors.push(
+        `TRACE_MISSING_GATE2_APPROVAL: Deep trace requires final gate2 record with human/owner/user actor, exact positive verdict (approved|confirmed|tweak_approved), and substantive evidence.`
+      );
+    }
+
+    // Check monotonic ordering across ALL valid timestamps: earliest(stage1) <= earliest(stage3) AND latest(stage3) <= final(gate2)
+    const validS1 = stage1NegRecords.filter((r) => r.tsValid);
+    const validS3 = stage3CriticRecords.filter((r) => r.tsValid);
+    if (validS1.length > 0 && validS3.length > 0 && hasValidFinalGate2 && finalGate2.tsValid) {
+      let earliestS1 = validS1[0];
+      for (const r of validS1) {
+        if (compareTraceTimestamps(r.ts, earliestS1.ts) < 0) earliestS1 = r;
+      }
+      let earliestS3 = validS3[0];
+      let latestS3 = validS3[0];
+      for (const r of validS3) {
+        if (compareTraceTimestamps(r.ts, earliestS3.ts) < 0) earliestS3 = r;
+        if (compareTraceTimestamps(r.ts, latestS3.ts) > 0) latestS3 = r;
+      }
+      if (compareTraceTimestamps(earliestS3.ts, earliestS1.ts) < 0) {
+        errors.push(`TRACE_OUT_OF_ORDER: earliest stage3 critic timestamp (${earliestS3.ts}) precedes stage1 (${earliestS1.ts}).`);
+      }
+      if (compareTraceTimestamps(finalGate2.ts, latestS3.ts) < 0) {
+        errors.push(`TRACE_OUT_OF_ORDER: final gate2 approval (${finalGate2.ts}) precedes latest stage3 critic (${latestS3.ts}).`);
+      }
     }
   }
 
@@ -598,11 +861,166 @@ export function validateTraceLog(tracePath, tier = "deep", isDraft = false) {
 }
 
 /**
- * Audit workspace integrity around the validated plan:
- *  - Local relative Markdown links inside the plan
- *  - Un-superseded competing plans under docs/
- *  - Deferred tracker sync reminder
- *  - Optional --sweep-l3 scan for residual banned/overturned tokens
+ * Stateful line-scoped Markdown link extractor:
+ *  - Skips top-level matched inline code spans (handling double-backticks `` `foo` `` cleanly)
+ *  - Preserves inline backticks inside link labels ([`file.md`](./path.md))
+ *  - Supports empty image alts (![](./img.png)), nested brackets ([See [1]](./a.md)), linked badges ([![a](./img.png)](./doc.md)),
+ *    balanced parentheses in paths (./existing(v2).md), titled links, angle-bracket links, and reference definitions.
+ */
+export function extractMarkdownLinkTargets(cleanedText) {
+  const targets = [];
+
+  function scanLine(line) {
+    let i = 0;
+    while (i < line.length) {
+      // Skip top-level matched backtick code span
+      if (line[i] === "`") {
+        let run = 1;
+        while (i + run < line.length && line[i + run] === "`") run++;
+        const closeMarker = "`".repeat(run);
+        const endIdx = line.indexOf(closeMarker, i + run);
+        if (endIdx >= 0) {
+          i = endIdx + run;
+          continue;
+        }
+        i += run;
+        continue;
+      }
+
+      const isImg = line[i] === "!" && line[i + 1] === "[";
+      const isLinkStart = isImg || (line[i] === "[" && (i === 0 || !/[a-zA-Z0-9_]/.test(line[i - 1])));
+      if (!isLinkStart) {
+        i++;
+        continue;
+      }
+
+      const bracketStart = isImg ? i + 1 : i;
+      let j = bracketStart + 1;
+      let depth = 1;
+      while (j < line.length && depth > 0) {
+        if (line[j] === "`") {
+          let run = 1;
+          while (j + run < line.length && line[j + run] === "`") run++;
+          const closeMarker = "`".repeat(run);
+          const endIdx = line.indexOf(closeMarker, j + run);
+          if (endIdx >= 0) {
+            j = endIdx + run;
+            continue;
+          }
+          j += run;
+          continue;
+        }
+        if (line[j] === "\\" && j + 1 < line.length) {
+          j += 2;
+          continue;
+        }
+        if (line[j] === "[") depth++;
+        else if (line[j] === "]") depth--;
+        j++;
+      }
+
+      if (depth !== 0) {
+        i++;
+        continue;
+      }
+
+      const labelContent = line.slice(bracketStart + 1, j - 1);
+      // Recursively scan nested images/links inside label (e.g., [![badge](./img.png)](./doc.md))
+      if (labelContent.includes("](")) {
+        scanLine(labelContent);
+      }
+
+      // Check for "(" immediately after "]" (empty label allowed for images like ![](./img.png))
+      if (line[j] === "(" && (isImg || labelContent.trim().length > 0)) {
+        let k = j + 1;
+        while (k < line.length && /\s/.test(line[k])) k++;
+        let dest = "";
+        if (line[k] === "<") {
+          const closeAngle = line.indexOf(">", k + 1);
+          if (closeAngle > k) {
+            dest = line.slice(k + 1, closeAngle).trim();
+            const closeParen = line.indexOf(")", closeAngle + 1);
+            if (closeParen > closeAngle) {
+              targets.push(dest);
+              i = closeParen + 1;
+              continue;
+            }
+          }
+        } else {
+          let pDepth = 0;
+          const destStart = k;
+          while (k < line.length) {
+            const ch = line[k];
+            if (ch === "(") {
+              pDepth++;
+              k++;
+            } else if (ch === ")") {
+              if (pDepth === 0) break;
+              pDepth--;
+              k++;
+            } else if (/\s/.test(ch)) {
+              break;
+            } else {
+              k++;
+            }
+          }
+          dest = line.slice(destStart, k).trim();
+          // Skip optional title ("..." or '...') before closing ")"
+          let t = k;
+          while (t < line.length && /\s/.test(line[t])) t++;
+          if (line[t] === '"' || line[t] === "'") {
+            const q = line[t++];
+            while (t < line.length && line[t] !== q) {
+              if (line[t] === "\\" && t + 1 < line.length) t += 2;
+              else t++;
+            }
+            if (line[t] === q) t++;
+            while (t < line.length && /\s/.test(line[t])) t++;
+          }
+          if (line[t] === ")" && dest) {
+            targets.push(dest);
+            i = t + 1;
+            continue;
+          }
+        }
+      }
+
+      i = j;
+    }
+  }
+
+  for (const line of String(cleanedText || "").split(/\r?\n/)) {
+    // CommonMark §4.7 anchored reference link definitions ONLY (never misparses English or space-free CJK "[L1]: ..." / "[CONTESTED]: ..." prose!)
+    const refMatch = line.match(/^\s*(\[[^\]\n]+\]):\s*(?:<([^>\n]+)>|([^\s\n]+))(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?\s*$/);
+    if (refMatch) {
+      const refLabel = refMatch[1];
+      const angleDest = refMatch[2];
+      const bareDest = refMatch[3];
+      const dest = angleDest || bareDest;
+      const looksLikeProse =
+        !angleDest &&
+        (dest.includes("](") ||
+          /[，。；：、（）【】《》]/.test(dest) ||
+          (/^\[(?:L[1-4]|CONTESTED|NOTE|WARN|TODO)\]$/i.test(refLabel) &&
+            !/^(?:https?:\/\/|\.{0,2}\/|[\w.-]+\/[\w./-]+|[\w.-]+\.[a-z0-9]{1,8}(?:[#?]\S*)?)$/i.test(dest)));
+      if (!looksLikeProse) {
+        targets.push(dest);
+        continue;
+      }
+    }
+    scanLine(line);
+  }
+
+  return targets;
+}
+
+function isInsideWorkspace(wsReal, targetReal) {
+  const rel = relative(wsReal, targetReal);
+  return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+/**
+ * Audit workspace integrity around the validated plan.
  */
 export function auditWorkspace({
   planPath,
@@ -612,66 +1030,175 @@ export function auditWorkspace({
   l3Entries = [],
   strictWorkspace = false,
   sweepL3 = false,
+  sweepExts = [".md", ".txt"],
 }) {
   const errors = [];
   const warnings = [];
   const wsRoot = resolve(workspaceDir);
+
+  try {
+    if (!existsSync(wsRoot) || !statSync(wsRoot).isDirectory()) {
+      return {
+        ok: false,
+        checkedLinks: 0,
+        unsupersededPlans: [],
+        sweptTokens: [],
+        sweptFiles: 0,
+        errors: [`INVALID_WORKSPACE: "${workspaceDir}" is not an existing directory.`],
+        warnings,
+      };
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      checkedLinks: 0,
+      unsupersededPlans: [],
+      sweptTokens: [],
+      sweptFiles: 0,
+      errors: [`INVALID_WORKSPACE: ${err.message}`],
+      warnings,
+    };
+  }
+
+  const wsReal = realpathSync(wsRoot);
   const absPlanPath = planPath ? resolve(planPath) : null;
+  let planReal = absPlanPath;
+  if (absPlanPath && existsSync(absPlanPath)) {
+    try {
+      planReal = realpathSync(absPlanPath);
+    } catch {
+      planReal = absPlanPath;
+    }
+  }
   const planDir = absPlanPath ? dirname(absPlanPath) : wsRoot;
   const cleanedPlan = stripFencedCodeBlocks(stripLeadingFrontmatter(String(planText || "")));
 
-  // 1. Local relative Markdown link verification
-  const linkBody = cleanedPlan.replace(/`[^`]+`/g, "");
+  // 1. Local relative Markdown link verification (strictly relative to planDir + workspace containment!)
+  const linkedCompanionRealpaths = new Set();
   let checkedLinks = 0;
-  for (const m of linkBody.matchAll(/\]\(((?!https?:|#|mailto:|customization:|file:|<)[^)\s]+)\)/g)) {
-    const rawRel = m[1].split("#")[0];
-    if (!rawRel) continue;
+  for (const rawTarget of extractMarkdownLinkTargets(cleanedPlan)) {
+    const trimmed = String(rawTarget || "").trim();
+    if (!trimmed) continue;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) || trimmed.startsWith("#")) continue;
+    if (trimmed.startsWith("/")) continue;
+    const withoutFragQuery = trimmed.split("#")[0].split("?")[0];
+    if (!withoutFragQuery) continue;
+    let decoded = withoutFragQuery;
+    try {
+      decoded = decodeURIComponent(withoutFragQuery);
+    } catch {
+      decoded = withoutFragQuery;
+    }
     checkedLinks++;
-    const fromPlan = resolve(planDir, rawRel);
-    const fromWs = resolve(wsRoot, rawRel);
-    if (!existsSync(fromPlan) && !existsSync(fromWs)) {
-      errors.push(`BROKEN_LOCAL_LINK: relative link "${rawRel}" not found from ${planDir} or ${wsRoot}.`);
+    const resolvedFromPlan = resolve(planDir, decoded);
+    if (!existsSync(resolvedFromPlan)) {
+      errors.push(`BROKEN_LOCAL_LINK: relative link "${rawTarget}" not found from ${planDir}.`);
+      continue;
+    }
+    try {
+      const targetReal = realpathSync(resolvedFromPlan);
+      if (!isInsideWorkspace(wsReal, targetReal)) {
+        errors.push(`LINK_OUTSIDE_WORKSPACE: relative link "${rawTarget}" escapes workspace root ${wsRoot}.`);
+      } else {
+        linkedCompanionRealpaths.add(targetReal);
+      }
+    } catch {
+      errors.push(`BROKEN_LOCAL_LINK: relative link "${rawTarget}" could not be resolved.`);
     }
   }
 
-  // 2. Competing un-superseded plan scan under docs/
+  function makeExcludeMatcher(list) {
+    const normList = (Array.isArray(list) ? list : [])
+      .map((x) => String(x || "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, ""))
+      .filter(Boolean);
+    return (relPath) => {
+      const norm = String(relPath || "").replace(/\\/g, "/").replace(/^\.\//, "");
+      return normList.some((ex) => norm === ex || norm.startsWith(`${ex}/`));
+    };
+  }
+  const isSweepExcluded = makeExcludeMatcher(config?.l3SweepExclude);
+  const isLegacyExcluded = makeExcludeMatcher([
+    ...(Array.isArray(config?.legacyPlanExclude) ? config.legacyPlanExclude : []),
+    ...(Array.isArray(config?.l3SweepExclude) ? config.l3SweepExclude : []),
+  ]);
+
+  // 2. Competing un-superseded plan scan under docs/ (supports plurals, camelCase, CJK & in-workspace symlinks)
   const docsDir = join(wsRoot, "docs");
-  const PLAN_FILE_RE = /(?:plan|roadmap|framework|sprint|strategy|sop|master)/i;
-  const SUPERSEDED_BANNER_RE = /(?:Status\s*:\s*(?:Superseded|Terminated|Archived|Deprecated)|DRAFT\s*\/\s*UNVERIFIED)/i;
-  const SKIP_DIRS = new Set(["archive", "archived", "templates", "examples", "benchmarks", "owner-action-packs", "node_modules", ".git"]);
+  const PLAN_FILE_ASCII_RE = /(?:^|[-_.\s])(?:plans?|roadmaps?|frameworks?|sprints?|strateg(?:y|ies)|sops?|master)(?:[-_.\s\d]|$)/i;
+  const PLAN_FILE_CJK_RE = /(?:方案|计划|总框架|路线图|规划)/;
+  const SKIP_DIRS = new Set(["archive", "archived", "templates", "examples", "benchmarks", "action-packs", "owner-action-packs", "node_modules", ".git"]);
   const unsuperseded = [];
+  const seenDocsReal = new Set();
 
   function scanDocsDir(dir, depth) {
     if (!existsSync(dir) || depth > 2) return;
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    try {
+      if (!isInsideWorkspace(wsReal, realpathSync(dir))) return;
+    } catch {
+      return;
+    }
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
       if (SKIP_DIRS.has(entry.name.toLowerCase())) continue;
       const full = join(dir, entry.name);
-      if (entry.isDirectory()) {
+      const rel = relative(wsRoot, full);
+      if (isLegacyExcluded(rel)) continue;
+      let st;
+      let fullReal;
+      try {
+        st = statSync(full);
+        fullReal = realpathSync(full);
+      } catch {
+        continue;
+      }
+      if (!isInsideWorkspace(wsReal, fullReal)) continue;
+      if (st.isDirectory()) {
         scanDocsDir(full, depth + 1);
-      } else if (entry.isFile() && extname(entry.name).toLowerCase() === ".md") {
-        if (absPlanPath && resolve(full) === absPlanPath) continue;
-        if (!PLAN_FILE_RE.test(entry.name)) continue;
-        const head = stripLeadingFrontmatter(readFileSync(full, "utf8")).split(/\r?\n/).slice(0, 25).join("\n");
-        if (!SUPERSEDED_BANNER_RE.test(head)) {
-          unsuperseded.push(relative(wsRoot, full));
+      } else if (st.isFile() && extname(entry.name).toLowerCase() === ".md") {
+        if (seenDocsReal.has(fullReal)) continue;
+        seenDocsReal.add(fullReal);
+        if (planReal && fullReal === planReal) continue;
+        if (linkedCompanionRealpaths.has(fullReal)) continue;
+        const rawStem = basename(entry.name, extname(entry.name));
+        // Split camelCase ("migrationPlan" -> "migration Plan") before checking word boundaries
+        const splitStem = rawStem.replace(/([a-z])([A-Z])/g, "$1 $2");
+        if (!PLAN_FILE_ASCII_RE.test(splitStem) && !PLAN_FILE_CJK_RE.test(rawStem)) continue;
+        const rawDoc = readFileSync(fullReal, "utf8");
+        if (!hasTopSupersededOrDraftBanner(rawDoc)) {
+          unsuperseded.push(rel);
         }
       }
     }
   }
   scanDocsDir(docsDir, 0);
   for (const relDoc of unsuperseded) {
-    const msg = `UNSUPERSEDED_LEGACY_PLAN: "${relDoc}" looks like a competing plan without a "Status: Superseded" banner.`;
+    const msg = `UNSUPERSEDED_LEGACY_PLAN: "${relDoc}" looks like a competing plan without a top "Status: Superseded" banner.`;
     if (strictWorkspace) errors.push(msg);
     else warnings.push(msg);
   }
 
-  // 3. Deferred tracker / canvas sync reminder
+  // 3. Deferred tracker sync & config.tracker coherence check
   const topLines = cleanedPlan.split(/\r?\n/).slice(0, 20).join("\n");
   if (/(?:Canvas|Tracker)\s+Sync\*?\*?\s*:\s*deferred\b/i.test(topLines)) {
     warnings.push(`DEFERRED_TRACKER_SYNC: Governance Metadata records a deferred board/tracker sync; sync when tracker MCP/CLI is available.`);
   }
+  if (
+    config?.tracker &&
+    typeof config.tracker.boardId === "string" &&
+    config.tracker.boardId.trim() &&
+    /(?:Canvas|Tracker)\s+Sync\*?\*?\s*:\s*not_bound\b/i.test(topLines)
+  ) {
+    warnings.push(
+      `TRACKER_SYNC_MISMATCH: .verified-planning.json binds tracker "${config.tracker.boardId}" while Governance Metadata declares "not_bound".`
+    );
+  }
 
-  // 4. Optional --sweep-l3 residual scan across active workspace docs
+  // 4. Optional --sweep-l3 residual scan (strictly contained inside wsReal + 4MB file-size cap)
   const sweptTokens = [];
   let sweptFiles = 0;
   if (sweepL3) {
@@ -681,60 +1208,100 @@ export function auditWorkspace({
     ]);
     sweptTokens.push(...tokenSet);
 
-    if (sweptTokens.length > 0) {
-      const customExcludes = Array.isArray(config?.l3SweepExclude) ? config.l3SweepExclude : [];
+    if (sweptTokens.length === 0) {
+      warnings.push(
+        `L3_SWEEP_NO_TOKENS: --sweep-l3 found 0 banned tokens (wrap overturned terms in backticks in L3 or list them under forbiddenTerms in .verified-planning.json).`
+      );
+    } else {
+      const allowedExts = new Set(sweepExts.map((e) => (e.startsWith(".") ? e.toLowerCase() : `.${e.toLowerCase()}`)));
+      const STRUCTURED_EXTS = new Set([".json", ".yaml", ".yml", ".toml"]);
       const SWEEP_SKIP_DIRS = new Set([
         ".git", "node_modules", "dist", "build", "archive", "archived",
         "benchmarks", "evals", "examples", ".next", "coverage",
       ]);
 
-      function isExcludedRel(relPath) {
-        const norm = relPath.replace(/\\/g, "/");
-        return customExcludes.some((ex) => {
-          const clean = String(ex).replace(/\\/g, "/").replace(/\/+$/, "");
-          return clean && (norm === clean || norm.startsWith(`${clean}/`));
-        });
-      }
+      function scanActiveContentForTokens(rawContent, displayLabel, isStructuredData = false) {
+        const activeLines = isStructuredData
+          ? String(rawContent || "")
+              .split(/\r?\n/)
+              .map((line, idx) => ({ line, lineNumber: idx + 1 }))
+          : stripExclusionAndL3Lines(blankFrontmatterAndFencesPreserveLines(rawContent));
 
-      function walkSweep(dir) {
-        if (!existsSync(dir)) return;
-        for (const entry of readdirSync(dir, { withFileTypes: true })) {
-          const full = join(dir, entry.name);
-          const rel = relative(wsRoot, full);
-          if (isExcludedRel(rel)) continue;
-          if (entry.isDirectory()) {
-            if (SWEEP_SKIP_DIRS.has(entry.name.toLowerCase())) continue;
-            walkSweep(full);
-          } else if (entry.isFile()) {
-            if (absPlanPath && resolve(full) === absPlanPath) continue;
-            const ext = extname(entry.name).toLowerCase();
-            if (ext !== ".md" && ext !== ".txt") continue;
-            if (/^test[_-]/i.test(entry.name)) continue;
-            const raw = readFileSync(full, "utf8");
-            const body = stripLeadingFrontmatter(raw);
-            // Skip explicitly Superseded/Terminated historical files
-            if (SUPERSEDED_BANNER_RE.test(body.split(/\r?\n/).slice(0, 20).join("\n"))) continue;
-            sweptFiles++;
-            const activeLines = stripExclusionAndL3Lines(stripFencedCodeBlocks(body));
-            for (const tok of sweptTokens) {
-              const tokRe = buildTokenRegex(tok);
-              if (!tokRe) continue;
-              for (const { line, lineNumber } of activeLines) {
-                tokRe.lastIndex = 0;
-                const m = tokRe.exec(line);
-                if (!m) continue;
-                const before = line.slice(Math.max(0, m.index - 80), m.index);
-                const after = line.slice(m.index + m[0].length, m.index + m[0].length + 80);
-                if (
-                  NEGATED_RISK_CLAUSE.test(before) ||
-                  /(?:严禁|禁止|禁用|跳过|移出|弃用|\b(?:ban(?:ned)?|prohibit(?:ed)?|deprecated|never\s+use|do\s+not\s+use)\b)/i.test(before + " " + after)
-                ) {
-                  continue;
-                }
-                errors.push(`L3_SWEEP_RESIDUAL: banned/overturned token "${tok}" still active in ${rel}:${lineNumber}`);
-                break; // One report per token per file to stay readable
+        for (const tok of sweptTokens) {
+          const tokRe = buildTokenRegex(tok);
+          if (!tokRe) continue;
+          let hitLine = null;
+          for (const { line, lineNumber } of activeLines) {
+            tokRe.lastIndex = 0;
+            let m;
+            while ((m = tokRe.exec(line)) !== null) {
+              if (!isMatchNegatedInClause(line, m.index, m[0].length, isStructuredData)) {
+                hitLine = lineNumber;
+                break;
               }
             }
+            if (hitLine !== null) break;
+          }
+          if (hitLine !== null) {
+            errors.push(`L3_SWEEP_RESIDUAL: banned/overturned token "${tok}" still active in ${displayLabel}:${hitLine}`);
+          }
+        }
+      }
+
+      // 4a. Scan the validated SSOT itself (outside L3 & Non-Goals)
+      const selfLabel = absPlanPath ? relative(wsRoot, absPlanPath) || basename(absPlanPath) : "<plan>";
+      scanActiveContentForTokens(planText, selfLabel, false);
+
+      // 4b. Walk active workspace files (STRICTLY contained inside wsReal; capped at MAX_SWEEP_FILE_BYTES)
+      const visitedRealpaths = new Set(planReal ? [planReal] : []);
+      const visitedDirs = new Set([wsReal]);
+
+      function walkSweep(dir) {
+        let entries;
+        try {
+          entries = readdirSync(dir, { withFileTypes: true });
+        } catch {
+          return;
+        }
+        for (const entry of entries) {
+          const full = join(dir, entry.name);
+          const rel = relative(wsRoot, full);
+          if (isSweepExcluded(rel)) continue;
+
+          let st;
+          let fullReal;
+          try {
+            st = statSync(full);
+            fullReal = realpathSync(full);
+          } catch {
+            continue;
+          }
+
+          // SECURITY: Never follow symlinks escaping the workspace root!
+          if (!isInsideWorkspace(wsReal, fullReal)) continue;
+
+          if (st.isDirectory()) {
+            if (SWEEP_SKIP_DIRS.has(entry.name.toLowerCase())) continue;
+            if (visitedDirs.has(fullReal)) continue;
+            visitedDirs.add(fullReal);
+            walkSweep(full);
+          } else if (st.isFile()) {
+            if (visitedRealpaths.has(fullReal)) continue;
+            visitedRealpaths.add(fullReal);
+            const ext = extname(entry.name).toLowerCase();
+            if (!allowedExts.has(ext)) continue;
+            if (/^test[_-].*\.(?:mjs|js|ts|py)$/i.test(entry.name)) continue;
+            if (entry.name === ".verified-planning.json") continue;
+            if (st.size > MAX_SWEEP_FILE_BYTES) continue;
+            let raw;
+            try {
+              raw = readFileSync(fullReal, "utf8");
+            } catch {
+              continue;
+            }
+            if (ext === ".md" && hasTopSupersededOrDraftBanner(raw)) continue;
+            sweptFiles++;
+            scanActiveContentForTokens(raw, rel, STRUCTURED_EXTS.has(ext));
           }
         }
       }
@@ -779,9 +1346,24 @@ export function validatePlanContent(rawText, tier, options = {}) {
     errors.push(`TOO_SHORT: document is ${len} non-code chars (minimum for tier "${resolvedTier}" is ${minLen}).`);
   }
 
-  const hasDraftBanner = hasTopDraftBanner(text);
+  const hasDraftBanner = hasTopDraftBanner(withoutBom);
 
-  // 1. Bareback downgrade guard on Lite (including project-configured deepTriggerKeywords)
+  if (resolvedTier === "deep" && hasDraftBanner) {
+    errors.push(
+      `DRAFT_BANNER_ON_DEEP: a document stamped "DRAFT / UNVERIFIED" cannot pass --tier deep (validate Forced-Lite drafts with --tier lite, or remove the draft banner after completing full Deep verification).`
+    );
+  }
+
+  if (resolvedTier === "standard" || resolvedTier === "deep") {
+    const topMeta = text.split(/\r?\n/).slice(0, 18).join("\n");
+    const hasMetaBlock = /(?:Tier\s*&\s*Escalation|Isolation|Canonical\s+SSOT|Tracker\s+Sync|Canvas\s+Sync|更新日期)/i.test(topMeta);
+    if (!hasMetaBlock) {
+      warnings.push(
+        `MISSING_GOVERNANCE_METADATA: consider adding the 4-line Governance Metadata header (Tier & Escalation, Observation Date / SSOT, Resolved Gate 2 Decisions, Tracker Sync).`
+      );
+    }
+  }
+
   const extraDeepKeywords = Array.isArray(config?.deepTriggerKeywords) ? config.deepTriggerKeywords : [];
   if (resolvedTier === "lite" && !hasDraftBanner) {
     const hit = hasUnnegatedHighRisk(text, extraDeepKeywords);
@@ -792,49 +1374,46 @@ export function validatePlanContent(rawText, tier, options = {}) {
     }
   }
 
-  // 1b. Project-configured forbiddenTerms guard (active sections outside L3 / Non-Goals)
   const forbiddenTerms = Array.isArray(config?.forbiddenTerms) ? config.forbiddenTerms : [];
   for (const term of forbiddenTerms) {
     if (typeof term !== "string" || term.trim().length < 2) continue;
     const re = buildTokenRegex(term);
     if (!re) continue;
-    const hit = hasUnnegatedPatternMatch(text, re);
+    const hit = findUnnegatedPatternMatch(text, re);
     if (hit) {
-      errors.push(`FORBIDDEN_TERM_VIOLATION: active plan text uses project-forbidden term "${hit}" (from .verified-planning.json).`);
+      errors.push(`FORBIDDEN_TERM_VIOLATION: active plan text uses project-forbidden term "${hit.match}" (from .verified-planning.json).`);
     }
   }
 
   const tables = parseMarkdownTables(text);
-
-  // 2. Structured substantive L1-L4 evidence ledger + Deep L1 provenance check
   const { found: evidenceTiers, tierBodies, evidenceTableIndices } = findEvidenceTiers(text, tables);
+
   if (resolvedTier === "standard" || resolvedTier === "deep") {
     const missing = ["L1", "L2", "L3", "L4"].filter((lvl) => !evidenceTiers.has(lvl));
     if (missing.length > 0) {
       errors.push(
-        `MISSING_EVIDENCE_TIERS: missing substantive, distinct ledger entries for [${missing.join(", ")}] (stub values like "待补充/无/-", section headings, or single-line stuffing are rejected).`
+        `MISSING_EVIDENCE_TIERS: missing substantive, distinct ledger entries for [${missing.join(", ")}] (stub values like "待补充/无/-", section headings, stub tables, or single-line stuffing are rejected).`
       );
     }
     const l1Combined = tierBodies.L1.join("\n");
     if (resolvedTier === "deep" && evidenceTiers.has("L1")) {
-      if (!/\b20\d{2}-\d{2}-\d{2}\b/.test(l1Combined)) {
+      if (!hasValidCalendarDate(l1Combined)) {
         errors.push(
-          `DEEP_L1_MISSING_DATE: tier "deep" requires at least one YYYY-MM-DD observation/effective date inside L1 evidence entries.`
+          `DEEP_L1_MISSING_DATE: tier "deep" requires at least one valid YYYY-MM-DD observation/effective date inside L1 evidence entries.`
         );
       }
       if (!L1_PROVENANCE_RE.test(l1Combined)) {
         errors.push(
-          `DEEP_L1_MISSING_SOURCE: tier "deep" L1 entries must cite an explicit source/probe pointer (URL, official doc/policy ref, repo path, or live command/log observation).`
+          `DEEP_L1_MISSING_SOURCE: tier "deep" L1 entries must cite an explicit source/probe pointer (URL, official doc/policy ref, repo path, or concrete command/log/metric observation).`
         );
       }
-    } else if (!/\b20\d{2}-\d{2}-\d{2}\b/.test(text)) {
-      warnings.push(`MISSING_OBSERVATION_DATE: no YYYY-MM-DD observation/policy date found in evidence ledger.`);
+    } else if (!hasValidCalendarDate(text)) {
+      warnings.push(`MISSING_OBSERVATION_DATE: no valid YYYY-MM-DD observation/policy date found in evidence ledger.`);
     }
   } else if (!evidenceTiers.has("L1") && !hasDraftBanner) {
     warnings.push(`LITE_NO_L1: consider tagging grounded facts with L1 (or mark top DRAFT / UNVERIFIED banner).`);
   }
 
-  // 3. Framework / Module H2-H4 heading check
   if (resolvedTier === "standard" || resolvedTier === "deep") {
     if (
       !/^#{2,4}\s+.*(?:框架|模块|体系|支柱|架构|方案设计|核心设计|Framework|Architecture|Module|System\s+Design|Operating\s+Model|Blueprint|Pillar|Core\s+Design)/im.test(
@@ -845,7 +1424,6 @@ export function validatePlanContent(rawText, tier, options = {}) {
     }
   }
 
-  // 4. Structured SOP table check
   const STAGE_HDR = /(?:阶段|Stage)/i;
   const GATE_HDR = /(?:门禁|Gate|质检|验收门)/i;
   const sopTableIndices = new Set();
@@ -872,9 +1450,8 @@ export function validatePlanContent(rawText, tier, options = {}) {
     );
   }
 
-  const { validL4Found, l4TableIndices } = findL4VerdictTablesAndSections(text, tables, evidenceTableIndices);
+  const { validL4Found, l4TableIndices } = findL4VerdictTablesAndSections(text, tables, evidenceTableIndices, sopTableIndices);
 
-  // 5. Structured Task Tables
   const STOP_INLINE_MARKER = /(?:止损|回滚|熔断|降级|暂停|冻结|先查.{0,12}再定|零主题风险|零线上风险|预览确认再推|\b(?:stop|fallback|rollback|halt|abort|revert)\b)/i;
   const TASK_ID_CELL = /^(?:#?\d+(?:\.\d+)*|[A-Z]{1,4}[-_.]?\d+(?:[-_.]\d+)*|(?:Phase|Step|Task|任务)\s*\d+(?:[-_.]\d+)*)(?:\s*(?:[·\-:]\s*\S.*|\([^)]+\)|（[^）]+）))?$/i;
   const EVIDENCE_TABLE_HDR = /(?:\b(?:level|tier)\b|证据层级|证据等级|分级|层级|等级)/i;
@@ -1022,7 +1599,6 @@ export function validatePlanContent(rawText, tier, options = {}) {
     }
   }
 
-  // 6. Scoped L4 Causal Decision Rules
   if (resolvedTier === "standard" || resolvedTier === "deep") {
     if (!validL4Found) {
       errors.push(
@@ -1054,6 +1630,7 @@ export function validatePlanContent(rawText, tier, options = {}) {
       l3Entries: tierBodies.L3,
       strictWorkspace: Boolean(options.strictWorkspace),
       sweepL3: Boolean(options.sweepL3),
+      sweepExts: Array.isArray(options.sweepExts) && options.sweepExts.length > 0 ? options.sweepExts : [".md", ".txt"],
     });
     errors.push(...wsRes.errors);
     warnings.push(...wsRes.warnings);
@@ -1065,9 +1642,26 @@ export function validatePlanContent(rawText, tier, options = {}) {
     };
   }
 
-  // Optional process audit trace validation
-  if (options?.tracePath) {
-    const tr = validateTraceLog(options.tracePath, resolvedTier, hasDraftBanner);
+  // Optional process audit trace validation (with workspace containment on auto-discovered config.traceLogPath!)
+  let effectiveTracePath = options?.tracePath || null;
+  if (!effectiveTracePath && options?.workspaceDir && typeof config?.traceLogPath === "string" && config.traceLogPath.trim()) {
+    const candidateTrace = resolve(options.workspaceDir, config.traceLogPath.trim());
+    if (existsSync(candidateTrace)) {
+      try {
+        const wsReal = realpathSync(resolve(options.workspaceDir));
+        const traceReal = realpathSync(candidateTrace);
+        if (!isInsideWorkspace(wsReal, traceReal)) {
+          errors.push(`TRACE_OUTSIDE_WORKSPACE: config.traceLogPath "${config.traceLogPath}" escapes workspace root.`);
+        } else {
+          effectiveTracePath = traceReal;
+        }
+      } catch {
+        errors.push(`TRACE_UNREADABLE: cannot resolve config.traceLogPath "${config.traceLogPath}".`);
+      }
+    }
+  }
+  if (effectiveTracePath) {
+    const tr = validateTraceLog(effectiveTracePath, resolvedTier);
     errors.push(...tr.errors);
     warnings.push(...tr.warnings);
     out.traceAudit = { entries: tr.entries, ok: tr.ok };
@@ -1077,12 +1671,29 @@ export function validatePlanContent(rawText, tier, options = {}) {
   return out;
 }
 
+function parseSweepExtList(rawStr) {
+  const parts = String(rawStr || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (parts.length === 0) {
+    throw new Error(`Invalid --sweep-ext value "${rawStr}": expected comma-separated extensions like .md,.txt,.json`);
+  }
+  for (const p of parts) {
+    if (!/^\.?[a-z0-9]+$/i.test(p)) {
+      throw new Error(`Invalid --sweep-ext token "${p}" (use plain extensions like .md,.json without wildcards)`);
+    }
+  }
+  return parts.map((p) => (p.startsWith(".") ? p.toLowerCase() : `.${p.toLowerCase()}`));
+}
+
 export function parseCliArgs(argv) {
   let filePath = null;
   let tier = undefined;
   let workspaceDir = null;
   let strictWorkspace = false;
   let sweepL3 = false;
+  let sweepExts = [];
   let configPath = null;
   let tracePath = null;
   let help = false;
@@ -1093,6 +1704,12 @@ export function parseCliArgs(argv) {
       throw new Error(`Missing value after ${flag}`);
     }
     return argv[i + 1];
+  };
+
+  const takeEqValue = (arg, prefix) => {
+    const val = arg.slice(prefix.length).trim();
+    if (!val) throw new Error(`Missing value after ${prefix}`);
+    return val;
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -1116,7 +1733,7 @@ export function parseCliArgs(argv) {
     }
     if (!endOfOptions && a.startsWith("--tier=")) {
       if (tier !== undefined) throw new Error("Duplicate --tier flag");
-      tier = a.slice("--tier=".length).toLowerCase();
+      tier = takeEqValue(a, "--tier=").toLowerCase();
       if (!VALID_TIERS.includes(tier)) {
         throw new Error(`Invalid --tier value "${tier}" (expected lite|standard|deep)`);
       }
@@ -1128,7 +1745,7 @@ export function parseCliArgs(argv) {
       continue;
     }
     if (!endOfOptions && a.startsWith("--workspace=")) {
-      workspaceDir = a.slice("--workspace=".length);
+      workspaceDir = takeEqValue(a, "--workspace=");
       continue;
     }
     if (!endOfOptions && a === "--strict-workspace") {
@@ -1139,13 +1756,22 @@ export function parseCliArgs(argv) {
       sweepL3 = true;
       continue;
     }
+    if (!endOfOptions && a === "--sweep-ext") {
+      sweepExts.push(...parseSweepExtList(takeValue("--sweep-ext", i)));
+      i++;
+      continue;
+    }
+    if (!endOfOptions && a.startsWith("--sweep-ext=")) {
+      sweepExts.push(...parseSweepExtList(takeEqValue(a, "--sweep-ext=")));
+      continue;
+    }
     if (!endOfOptions && a === "--config") {
       configPath = takeValue("--config", i);
       i++;
       continue;
     }
     if (!endOfOptions && a.startsWith("--config=")) {
-      configPath = a.slice("--config=".length);
+      configPath = takeEqValue(a, "--config=");
       continue;
     }
     if (!endOfOptions && a === "--check-trace") {
@@ -1154,7 +1780,7 @@ export function parseCliArgs(argv) {
       continue;
     }
     if (!endOfOptions && a.startsWith("--check-trace=")) {
-      tracePath = a.slice("--check-trace=".length);
+      tracePath = takeEqValue(a, "--check-trace=");
       continue;
     }
     if (!endOfOptions && a.startsWith("-")) {
@@ -1167,6 +1793,10 @@ export function parseCliArgs(argv) {
     }
   }
 
+  if (sweepExts.length > 0 && !sweepL3) {
+    throw new Error("--sweep-ext requires --sweep-l3");
+  }
+
   return {
     help,
     filePath,
@@ -1174,6 +1804,7 @@ export function parseCliArgs(argv) {
     workspaceDir,
     strictWorkspace,
     sweepL3,
+    sweepExts: sweepExts.length > 0 ? [...new Set(sweepExts)] : null,
     configPath,
     tracePath,
   };
@@ -1189,7 +1820,7 @@ function main() {
   }
   if (parsed.help) {
     console.log(
-      "Usage: node validate_plan.mjs <plan.md> [--tier lite|standard|deep] [--workspace <dir>] [--strict-workspace] [--sweep-l3] [--config <path>] [--check-trace <trace.jsonl>]"
+      "Usage: node validate_plan.mjs <plan.md> [--tier lite|standard|deep] [--workspace <dir>] [--strict-workspace] [--sweep-l3] [--sweep-ext .md,.txt,.json] [--config <path>] [--check-trace <trace.jsonl>]"
     );
     process.exit(0);
   }
@@ -1215,7 +1846,25 @@ function main() {
     process.exit(2);
   }
 
-  const effectiveWs = parsed.workspaceDir ? resolve(parsed.workspaceDir) : parsed.sweepL3 ? dirname(fullPath) : null;
+  const effectiveWs = parsed.workspaceDir
+    ? resolve(parsed.workspaceDir)
+    : parsed.sweepL3
+      ? findRepoRoot(dirname(fullPath))
+      : null;
+
+  if (parsed.tracePath) {
+    const trFull = resolve(parsed.tracePath);
+    try {
+      if (!existsSync(trFull) || !statSync(trFull).isFile()) {
+        console.error(`Error: trace file not found or not a regular file: ${trFull}`);
+        process.exit(2);
+      }
+    } catch (err) {
+      console.error(`Error reading trace path ${trFull}: ${err.message}`);
+      process.exit(2);
+    }
+  }
+
   let config = null;
   try {
     const cfgFile = parsed.configPath
@@ -1237,6 +1886,7 @@ function main() {
     workspaceDir: effectiveWs,
     strictWorkspace: parsed.strictWorkspace,
     sweepL3: parsed.sweepL3,
+    sweepExts: parsed.sweepExts,
     config,
     tracePath: parsed.tracePath ? resolve(parsed.tracePath) : null,
   });

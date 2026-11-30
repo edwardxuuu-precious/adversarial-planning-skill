@@ -80,7 +80,7 @@ Consult this file whenever calibrating trigger boundaries, tier escalations, L1�
 - **✅ 正确示范（Level 2 外科手术式重开 + 4 行 Delta）**：
   > 1. 冻结实体档案分支，无关主线继续；确认 3PL 仓为 `L1` 硬事实，定性 **Level 2**；
   > 2. 写入主框架 **`L3`**（永久跳过 GBP/Bing Places/ABC，全站禁 `LocalBusiness`）；
-  > 3. 全局 grep `GBP` / `LocalBusiness`（并运行 `validate_plan.mjs --workspace . --sweep-l3` 校验零残留），同步清理 4 处（主框架 + 行动包 + 已有 `GEMINI.md`/`AGENTS.md` + 外部看板/画布或记 `Tracker Sync: deferred`）；
+  > 3. 全局 grep `GBP` / `LocalBusiness`（并运行 `validate_plan.mjs <plan.md> --tier <ssot_doc_tier> --workspace . --sweep-l3` 校验零残留），同步清理 4 处（主框架 + 行动包 + 已有 `GEMINI.md`/`AGENTS.md`/`CLAUDE.md` + 外部看板/画布或记 `Tracker Sync: deferred`）；
   > 4. 仅汇报 **4 行 Delta 变更单**。
 
 ### Pair 7 · Hard Stop vs Hybrid `"先出规划并立刻执行 Phase 0"`

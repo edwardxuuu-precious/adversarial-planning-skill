@@ -17,8 +17,8 @@ This protocol works standalone in any agent environment (and remains fully compa
 Before searching the web or sketching a single module, establish ground truth inside the project:
 
 1. **Locate existing truth, optional repo config & overlapping docs**:
-   - Check the workspace root for an optional `.verified-planning.json` (fields: `defaultSsotPath`, `deepTriggerKeywords`, `forbiddenTerms`, `l3SweepExclude`, `tracker`, `traceLogPath`). Apply any project-specific `deepTriggerKeywords` and `forbiddenTerms` from Stage 0 onward.
-   - Read workspace `AGENTS.md` / `GEMINI.md` and scan `docs/` (or any bound external tracker/board) for existing roadmaps, frameworks, or sprint plans.
+   - Check the workspace root (walking up to `.git`) for an optional `.verified-planning.json` (fields: `defaultSsotPath`, `deepTriggerKeywords`, `forbiddenTerms`, `l3SweepExclude`, `legacyPlanExclude`, `tracker`, `traceLogPath`). Apply any project-specific `deepTriggerKeywords` and `forbiddenTerms` from Stage 0 onward.
+   - Read existing workspace `AGENTS.md` / `GEMINI.md` / `CLAUDE.md` and scan `docs/` (or any bound external tracker/board) for existing roadmaps, frameworks, or sprint plans.
    - Flag any conflicting or duplicated plan files immediately (multiple competing plans auto-promote `Lite -> Standard`, and promote to `Deep` whenever ANY `Deep` trigger holds — e.g., project-level master framework/multi-month SSOT, high-risk compliance/ban domain, repo `deepTriggerKeywords`, or explicit `Deep` request).
 2. **Probe real artifacts (read-only)**:
    - Run cheap, non-destructive checks against actual reality: repo structure, config files, scripts, live HTTP/robots/sitemap/HTML status, or real historical metrics when available.
@@ -45,6 +45,7 @@ Never rely on model training memory for external platform rules, APIs, complianc
 
 - **Two-round zero-gain cap**: if two consecutive targeted search waves in the same topic class produce **zero** new independent facts or counter-evidence, stop searching that class and record remaining uncertainty as `unknown` or `L4`.
 - **Desk ceiling**: web research cannot prove real customer conversion, production latency under live load, or causal lift on the user's specific project. Route unprovable causal claims directly to `L4` with a real-world verification experiment.
+- **Offline / Air-Gapped Degraded Mode**: if live web search is disabled or unavailable in the runtime sandbox, log `search_mode: offline_degraded` in Gate 2 and Governance Metadata, execute all local repo/config/code probes (`Track 3`), quarantine unverified external policy/algorithm claims as `unknown` or `L4` (never fabricate `L1` web citations), and flag external policy checks as pending online verification before live execution.
 - **Mid-flight escalation check**: if Stage 1 uncovers deprecated core assumptions, major source conflicts, or unexpected platform/compliance red lines while running `Lite` or `Standard`, escalate immediately to **`Deep`** (the highest triggered tier per `SKILL.md` Section 2) and notify the user.
 
 ## 3. Stage 2: Mandatory L1–L4 Evidence Ledger

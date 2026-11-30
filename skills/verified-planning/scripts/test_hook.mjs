@@ -6,7 +6,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -369,7 +369,42 @@ try {
   assert.ok(cfgCtx.includes("defaultSsotPath=docs/custom-ssot.md"), `Expected defaultSsotPath hint, got: ${cfgCtx}`);
   assert.ok(cfgCtx.includes("tracker=linear:ENG-42"), `Expected tracker hint, got: ${cfgCtx}`);
 
-  // Malformed .verified-planning.json must fail open (still route normally without crashing)
+  // E2E 10b: v1.5.0 Round A regressions — negated Lite, LiteLLM/LiteFS, 401/403/404 bugfixes, English Forced-Lite, and parent-dir config walk-up
+  const subDir = join(cfgWs, "packages", "billing", "src");
+  mkdirSync(subDir, { recursive: true });
+  writeFileSync(
+    join(cfgWs, ".verified-planning.json"),
+    JSON.stringify({
+      defaultSsotPath: "docs/custom-ssot.md",
+      deepTriggerKeywords: ["custom-vault-cutover"],
+      tracker: { type: "linear", boardId: "ENG-42" },
+    }),
+    "utf8"
+  );
+  const rWalkUp = runHook({
+    hook_event_name: "UserPromptSubmit",
+    cwd: subDir,
+    prompt: "Help me build a phased rollout plan for custom-vault-cutover",
+  });
+  const walkUpCtx = rWalkUp.hookSpecificOutput?.additionalContext || "";
+  assert.ok(walkUpCtx.includes("custom-vault-cutover"), `v1.5.0 walk-up config must boost tier from subdir, got: ${walkUpCtx}`);
+  assert.ok(walkUpCtx.includes("--tier deep"), `v1.5.0 hook reminder must include explicit --tier deep & absolute validator path, got: ${walkUpCtx}`);
+  assert.ok(walkUpCtx.includes("validate_plan.mjs"), `v1.5.0 hook reminder must include validator path, got: ${walkUpCtx}`);
+
+  // Non-string tracker.boardId must NOT emit [object Object]
+  writeFileSync(
+    join(cfgWs, ".verified-planning.json"),
+    JSON.stringify({ tracker: { type: { bad: 1 }, boardId: { bad: 2 } } }),
+    "utf8"
+  );
+  const rBadTracker = runHook({
+    hook_event_name: "UserPromptSubmit",
+    cwd: cfgWs,
+    prompt: "Help me build a quarterly roadmap and task list",
+  });
+  assert.ok(!(rBadTracker.hookSpecificOutput?.additionalContext || "").includes("[object Object]"), "Non-string tracker must not render [object Object]");
+
+  // Malformed .verified-planning.json must fail open
   writeFileSync(join(cfgWs, ".verified-planning.json"), "{ broken json", "utf8");
   const rBadCfg = runHook({
     hook_event_name: "UserPromptSubmit",
@@ -381,4 +416,84 @@ try {
   rmSync(cfgWs, { recursive: true, force: true });
 }
 
-console.log(`ALL ${passed + 2} classification cases + 10 E2E/concurrency/large-payload/Claude/config hook suites PASSED.`);
+// Round A Adversary #1 regressions (F1 negated Lite & LiteLLM/LiteFS, M1 401/403/404 bugfix false triggers, EN Forced-Lite)
+const roundAHookChecks = [
+  ["不用 Lite，帮我认真制定一份支付生产迁移总框架", true, "Mode 1", "Deep (any-1"],
+  ["别用 Lite，走 Deep 制定合规迁移方案", true, "Mode 1", "Deep (any-1"],
+  ["不要走 Lite，直接走 Deep 做支付合规总框架", true, "Mode 1", "Deep (any-1"],
+  ["Don't use lite mode, build a Deep payment compliance migration plan", true, "Mode 1", "Deep (any-1"],
+  ["帮我用 LiteLLM 做一套支付客服系统的架构方案", true, "Mode 1", "Deep (any-1"],
+  ["用 LiteFS 做一次本地 SQLite 数据库迁移计划", true, "Mode 1", "Deep (any-1"],
+  ["用 LiteSpeed 加速静态资源迁移", false, null, null],
+  ["用 LiteDB 替代现有测试缓存方案", false, null, null],
+  ["Just give me a quick Lite draft for our FDA supplement launch", true, "Mode 1", "DRAFT / UNVERIFIED"],
+  ["In lite mode, give me a rough FDA compliance draft", true, "Mode 1", "DRAFT / UNVERIFIED"],
+  ["刚才发现登录接口报 403 了，帮我修一下", false, null, null],
+  ["刚才发现页面报 404 了，帮我排查一下", false, null, null],
+  ["实测发现这个接口报 403，帮我 debug 一下", false, null, null],
+  ["修一下之前那个定时任务报 403 的 bug", false, null, null],
+  ["刚确认测试环境报 401 无权限，帮我修一下登录接口", false, null, null],
+  ["刚才发现代码错了，帮我改一下", false, null, null],
+  ["Our existing Phase 1 webhook test returns 403 in CI, can you debug it?", false, null, null],
+  // Round B Adversary #1 regressions (F8 tier polarity, SaaS Lite collocations, F9 不要改 / plan API bugfix / git+plan)
+  ["I don't want a lite plan, build our payment compliance roadmap", true, "Mode 1", "Deep (any-1"],
+  ["No lite mode — build a full payment compliance roadmap", true, "Mode 1", "Deep (any-1"],
+  ["别给我走 lite，帮我制定支付合规方案", true, "Mode 1", "Deep (any-1"],
+  ["禁止走 lite，帮我制定生产迁移方案", true, "Mode 1", "Deep (any-1"],
+  ["Create a migration plan to move our checkout with Lite plan billing to Enterprise", true, "Mode 1", "Deep (any-1"],
+  ["Draft a payment compliance roadmap for customers in Lite tier", true, "Mode 1", "Deep (any-1"],
+  ["帮我制定从用 Lite 版数据库迁移到生产集群的数据库迁移方案", true, "Mode 1", "Deep (any-1"],
+  ["别用 Lite 版 SDK，帮我走 lite 出个本周单模块任务清单", true, "Mode 1", "Lite (verify"],
+  ["Don't use Lite DB, create a lite sprint plan for this week", true, "Mode 1", "Lite (verify"],
+  ["不用走 deep，就用 lite 帮我列个本周单模块重构清单", true, "Mode 1", "Lite (verify"],
+  ["Don't use deep mode, just build a lite refactor plan for this week", true, "Mode 1", "Lite (verify"],
+  ["修一下测试报错，不要改现有方案", false, null, null],
+  ["帮我改一下这个文件，不要改现有计划", false, null, null],
+  ["Fix the bug where our existing plan API returns 403", false, null, null],
+  ["帮我修一下现有价格方案接口报 403 的 bug", false, null, null],
+  ["Check PR #42 and build a rollout plan for the fix", true, "Mode 1", "Standard"],
+  // Round C minor regressions (without/instead of/the lite, Lite tier billing, bugfix + explicit migration plan)
+  ["Build a payment compliance roadmap without lite mode", true, "Mode 1", "Deep (any-1"],
+  ["Don't use the lite mode, build a payment compliance roadmap", true, "Mode 1", "Deep (any-1"],
+  ["Build a full payment compliance roadmap instead of a lite plan", true, "Mode 1", "Deep (any-1"],
+  ["Migrate our Lite tier billing system with a full migration plan", true, "Mode 1", "Deep (any-1"],
+  ["Build a migration plan to fix our billing plan API 403 error", true, "Mode 1", "Deep (any-1"],
+  ["帮我制定一套修复现有价格方案接口报 403 的应急整改方案和上线计划", true, "Mode 1", "Standard"],
+];
+for (const [p, expMatch, expMode, expTier] of roundAHookChecks) {
+  const res = classifyPrompt(p);
+  assert.equal(res.matched, expMatch, `Round A/B hook regression failed on "${p}": got ${JSON.stringify(res)}`);
+  if (expMode) assert.ok(String(res.mode || "").startsWith(expMode), `Mode mismatch on "${p}": ${JSON.stringify(res)}`);
+  if (expTier) assert.ok(String(res.tierHint || "").includes(expTier), `Tier mismatch on "${p}": ${JSON.stringify(res)}`);
+}
+
+// E2E 11: Round B F10 symlinked cwd must resolve realpathSync so it finds real repo config AND never escapes another repo's .git!
+const symRoot = mkdtempSync(join(tmpdir(), "vp-hook-sym-"));
+try {
+  const realRepo = join(symRoot, "real-repo");
+  const realSub = join(realRepo, "packages", "app");
+  const otherRepo = join(symRoot, "other-repo");
+  const otherSub = join(otherRepo, "packages", "sub");
+  const hostParent = join(symRoot, "parent-host");
+  mkdirSync(join(realRepo, ".git"), { recursive: true });
+  mkdirSync(realSub, { recursive: true });
+  mkdirSync(join(otherRepo, ".git"), { recursive: true });
+  mkdirSync(otherSub, { recursive: true });
+  mkdirSync(hostParent, { recursive: true });
+  writeFileSync(join(realRepo, ".verified-planning.json"), JSON.stringify({ defaultSsotPath: "docs/REAL.md" }), "utf8");
+  writeFileSync(join(hostParent, ".verified-planning.json"), JSON.stringify({ defaultSsotPath: "docs/WRONG-PARENT.md" }), "utf8");
+  const linkToReal = join(symRoot, "link-to-app");
+  const linkInsideParent = join(hostParent, "linked-sub");
+  symlinkSync(realSub, linkToReal);
+  symlinkSync(otherSub, linkInsideParent);
+
+  const rSymReal = runHook({ hook_event_name: "UserPromptSubmit", cwd: linkToReal, prompt: "Help me build a quarterly roadmap and task list" });
+  assert.ok((rSymReal.hookSpecificOutput?.additionalContext || "").includes("docs/REAL.md"), "Symlinked subdir must find real repo config");
+
+  const rSymLeak = runHook({ hook_event_name: "UserPromptSubmit", cwd: linkInsideParent, prompt: "Help me build a quarterly roadmap and task list" });
+  assert.ok(!(rSymLeak.hookSpecificOutput?.additionalContext || "").includes("WRONG-PARENT.md"), "Symlinked subdir must NOT escape other-repo .git into parent-host config");
+} finally {
+  rmSync(symRoot, { recursive: true, force: true });
+}
+
+console.log(`ALL ${passed + 2 + roundAHookChecks.length} classification cases + 11 E2E/concurrency/large-payload/Claude/config hook suites PASSED.`);

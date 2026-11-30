@@ -27,8 +27,10 @@ Read this file during **Stage 3** (and Stage 4 post-expansion check / Level 2–
   - Dispatch parallel read-only `spawn_agent` critics with the same stripped inline briefs, collect outputs with `wait_agent`, and explicitly release finished critics with `close_agent` before launching subsequent rounds (prevents hitting Codex's concurrent thread cap across multi-round Deep runs).
 - **Claude Code**:
   - Dispatch parallel read-only subagents (`Agent` / `Task` tool with read-only instructions) using the exact same stripped inline briefs; never pass the full narrative draft file path.
+- **Partial Critic Failure / Timeout Recovery**:
+  - If 1 of 3 parallel critics times out, errors, or returns unparseable non-JSON, retry that single role **once** with a tightened brief; if it fails a second time, run a single labeled `sequential_fallback` pass for that missing role and record `isolation_mode: "partial_fallback (<role>)"` in Gate 2 and Governance Metadata.
 - **Optional Process Audit Trail (`planning-trace.jsonl`)**:
-  - On `Deep` runs (or whenever `traceLogPath` is configured in `.verified-planning.json`), append one JSON line per Stage 1 disconfirmation search, Stage 3 critic finding + Coordinator resolution, and Gate 2 decision so `validate_plan.mjs --check-trace <path>` can verify the process deterministically.
+  - Optional by default; enable when `traceLogPath` is configured in `.verified-planning.json` or explicitly requested by the user. Append one JSON line per Stage 1 negative search, Stage 3 critic finding, Coordinator reconciliation, Gate 2 human sign-off, Stage 4 task audit, and Stage 5 validator run so `validate_plan.mjs --check-trace <path>` can audit the process deterministically.
 
 ### Sequential Fallback Protocol (Authorized Exception When Subagents Are Unavailable)
 

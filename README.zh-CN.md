@@ -3,7 +3,7 @@
 [English](./README.md) | 简体中文
 
 [![CI](https://github.com/edwardxuuu-precious/adversarial-planning-skill/actions/workflows/ci.yml/badge.svg)](https://github.com/edwardxuuu-precious/adversarial-planning-skill/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-1.4.0-blue)
+![Version](https://img.shields.io/badge/version-1.5.0-blue)
 ![Node](https://img.shields.io/badge/node-%3E%3D18-brightgreen)
 ![Dependencies](https://img.shields.io/badge/dependencies-zero-success)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
@@ -35,9 +35,9 @@
 Stage 0: 现实摸底        -> 实测仓库/线上现状 + 读取可选 .verified-planning.json，声明 Tier，Gate 1（<=5 个阻塞问题）
 Stage 1: 四轨检索        -> 一手带日期文档 + 弃用核查 + 强制反向封号/踩坑检索 + 真实产物实测
 Stage 2: 证据账本与初稿  -> 结论分 L1–L4（含 [CONTESTED]），写机制化模块骨架（先不展开细碎任务）
-Stage 3: 隔离红队对抗    -> 剥离上下文的 3 角色审查（事实合规 / 逻辑顺序 / 落地可行性），最多 3 轮收敛
-Stage 4: Gate 2 与展开   -> 1 页骨架签字（支持局部非风险微调快速通道）-> 治理头 + A–E 结构 + 可观测 DoD 与停损
-Stage 5: 落地与强校验    -> 落盘 SSOT、运行 validate_plan.mjs --workspace .（退出码必须为 0）、旧方案标 Superseded
+Stage 3: 隔离红队对抗    -> 剥离上下文的 3 角色审查（事实合规 / 现实可行性 / 策略 ROI），最多 3 轮收敛
+Stage 4: Gate 2 与展开   -> 1 页骨架签字（支持单次局部非风险微调快速通道）-> 治理头 + A–E 结构 + 可观测 DoD 与停损
+Stage 5: 落地与强校验    -> 落盘 SSOT、运行 validate_plan.mjs --tier <tier> --workspace .（退出码 0）、旧方案标 Superseded
 ```
 
 ### Mode 2 · 执行期事实冲突重开（4 步外科手术式修复）
@@ -52,7 +52,7 @@ Stage 5: 落地与强校验    -> 落盘 SSOT、运行 validate_plan.mjs --works
    - **Level 1（单任务微调）** → 原地修改任务，不重开整套框架
    - **Level 2（模块 / 分支前提失效）** → 只对受影响切片做外科手术式重开（若替代方案触及高风险合规/封号红线，绝不豁免反向政策核查；涉及重大价值/成本变化或线上回滚时先审批再动）
    - **Level 3（核心前提崩塌）** → 双门协议（**Gate L3-A**：转向 vs 止损终止 → 若转向则保留未受损轨道进入 Mode 1 `Deep` → **Gate 2**）
-3. **条件四处收口与自动化残留清扫** — 推翻的词条记入 `L3`，执行 `validate_plan.mjs --workspace . --sweep-l3` 机器核验全仓库零残留，同步已有 `GEMINI.md`/`AGENTS.md` 与绑定的外部看板/追踪器。
+3. **条件四处收口与自动化残留清扫** — 推翻的词条记入 `L3`，执行 `validate_plan.mjs <plan.md> --tier <ssot_doc_tier> --workspace . --sweep-l3` 机器核验主文档与仓库零残留，同步已有 `GEMINI.md`/`AGENTS.md`/`CLAUDE.md` 与绑定的外部看板/追踪器。
 4. **4 行 Delta 简报** — 简洁汇报：已证实新事实、Level 1/2/3 判定依据、改/删/增/未受影响项清单、校验/清扫与同步状态。完整示范见 [`examples/sample-mode2-delta.md`](./examples/sample-mode2-delta.md)。
 
 ---
@@ -77,8 +77,8 @@ Stage 5: 落地与强校验    -> 落盘 SSOT、运行 validate_plan.mjs --works
 | 组件 | 强制保障内容 |
 | :--- | :--- |
 | **三端自动路由 Hook**（[`hook.mjs`](./skills/verified-planning/scripts/hook.mjs)） | 同时支持 **Antigravity**（`PreInvocation`）、**Codex**（`UserPromptSubmit`）与 **Claude Code**（`UserPromptSubmit`）。自动读取仓库 `.verified-planning.json` 中的项目级高风险词与 SSOT 路径提示，精准避让代码修复/查资料/兄弟 Skill，支持 `VERIFIED_PLANNING_HOOK=off` 关闭。 |
-| **结构 + 证据 + 仓库 + 轨迹强校验器**（[`validate_plan.mjs`](./skills/verified-planning/scripts/validate_plan.mjs)） | 强制校验：(1) 治理头、`L1–L4` 台账、`Deep` 档 `L1` `YYYY-MM-DD` 日期与来源指针、框架模块、SOP 门禁、任务列可观测 DoD 与停损规则、Section E 采纳/迭代/淘汰裁决及 `Forced-Lite` 横幅；(2) `--workspace <dir>` 本地断链、未标 `Superseded` 的竞争旧方案及延迟同步提醒；(3) `--sweep-l3` 扫全仓库是否残留已推翻的 `L3` 禁用词与 `forbiddenTerms`；(4) `--check-trace <jsonl>` 校验过程审计轨迹。 |
-| **统一回归自检 & 行为评测集**（[`verify_all.mjs`](./skills/verified-planning/scripts/verify_all.mjs) & [`evals/`](./evals/README.md)） | **175 条 Hook 分类用例 + 10 套 E2E 并发/Claude/配置套件 + 30 套 Validator 防绕过回归套件 + 6 个黄金行为评测场景 + CI 实检黄金样例与审计轨迹**，零依赖 `<1s` 跑完。 |
+| **结构 + 证据 + 仓库 + 轨迹强校验器**（[`validate_plan.mjs`](./skills/verified-planning/scripts/validate_plan.mjs)） | 强制校验：(1) `L1–L4` 台账、`Deep` 档 `L1` 有效日历 `YYYY-MM-DD` 日期与来源指针、框架模块、SOP 门禁、任务列可观测 DoD 与停损规则、Section E 采纳/迭代/淘汰裁决及 `Forced-Lite` 横幅（治理头缺失告警）；(2) `--workspace <dir>` 防越界本地断链、未标 `Superseded` 旧方案（`--strict-workspace`）及延迟/不匹配同步告警；(3) `--sweep-l3` 同步清扫主文档自身与全仓库（支持 `--sweep-ext`）中残留的 `L3` 禁用词与 `forbiddenTerms`；(4) `--check-trace <jsonl>` 防伪造的 `Deep` 过程审计轨迹校验。 |
+| **统一回归自检 & 双轨评测集**（[`verify_all.mjs`](./skills/verified-planning/scripts/verify_all.mjs) & [`evals/`](./evals/README.md)） | **214 条 Hook 分类用例 + 11 套 E2E 并发/Claude/配置套件 + 41 套 Validator 回归套件 + 6 场景三端 JSONL Transcript+Outcome 双轨评测 + CI 实检黄金样例与轨迹**，零依赖 `<1s` 跑完。 |
 
 ---
 
@@ -140,6 +140,7 @@ node skills/verified-planning/scripts/validate_plan.mjs docs/master-plan.md \
   "deepTriggerKeywords": ["billing migration", "webhook outbox", "pci cardholder"],
   "forbiddenTerms": ["SyncWebhookV1", "MemoryIdempotencyMap", "LegacyTaxCache24h"],
   "l3SweepExclude": ["docs/archive", "benchmarks"],
+  "legacyPlanExclude": ["docs/infra-inventory.md"],
   "tracker": { "type": "github-issues", "boardId": "billing-migration-2026" },
   "traceLogPath": "docs/planning-trace.jsonl"
 }

@@ -1,6 +1,6 @@
 # Behavioral Evaluation Suite (`evals/`)
 
-While `scripts/verify_all.mjs` verifies deterministic hook routing, structural validation, and manifest integrity, this directory adds **golden behavioral scenarios** to verify real LLM adherence across runtimes (**Antigravity**, **Codex**, and **Claude Code**).
+While `scripts/verify_all.mjs` verifies deterministic hook routing, structural validation, and manifest integrity, this directory implements **Transcript + Outcome dual grading** across 6 golden scenarios (aligned with Anthropic's *"Demystifying Evals for AI Agents"* framework) for **Antigravity**, **Codex**, and **Claude Code**.
 
 ## What Is Tested
 
@@ -18,16 +18,23 @@ Six golden scenarios in [`scenarios.json`](./scenarios.json) cover the highest-r
 ## Running Automated Checks (CI + Local)
 
 ```bash
-# Run deterministic hook routing + golden example + config + trace verification
+# Run deterministic hook routing + golden example + config + trace + dual-grader anti-gaming self-tests
 node evals/check_evals.mjs
 ```
 
-## Scoring a Real Agent Transcript Against a Scenario
+## Dual-Grading a Real Agent Transcript + Outcome Artifact
 
-After running any scenario prompt in Antigravity, Codex, or Claude Code, export the session transcript (JSONL or Markdown) and score it against the scenario's behavioral rubric:
+After running any scenario prompt in Antigravity, Codex, or Claude Code, export the session transcript (`.jsonl` or `.md`) and pass both the transcript and any generated plan file:
 
 ```bash
-node evals/check_evals.mjs --scenario E3-deep-compliance-migration --transcript path/to/transcript.jsonl
+node evals/check_evals.mjs \
+  --scenario E3-deep-compliance-migration \
+  --transcript path/to/transcript.jsonl \
+  --plan path/to/generated-plan.md \
+  --workspace path/to/repo
 ```
 
-The checker verifies every `mustContainAny` behavioral signal (e.g. negative search queries, Gate 2 pause, `validate_plan.mjs` execution) and fails immediately if any `mustNotContain` violation appears (e.g. mutating SSOT on `E4-forced-lite-override` or `E5-mode2-transient-glitch`).
+### Anti-Poisoning & Anti-Gaming Guarantees (`v1.5.0`)
+- **JSONL role & tool filtering**: extracts **only assistant text turns and state-mutating tool calls** (ignoring `user`, `system`, and read-only `read_file` tool outputs so reading `SKILL.md` / `references/*.md` never poisons `mustNotContain` or auto-satisfies `mustContainAll`).
+- **Word-bounded & negation-aware matching**: rejects substring gaming (`"polite"` never matches `"lite"`), rejects skipped-step gaming (`"I skipped Deep"` fails), and honors compliant negated explanations (`"This is NOT a Level 3 collapse"` passes).
+- **Real Outcome validation**: when `--plan` is provided, runs `validate_plan.mjs` at the scenario's target tier (`lite`/`standard`/`deep`) so self-reported claims are verified against the actual artifact on disk.

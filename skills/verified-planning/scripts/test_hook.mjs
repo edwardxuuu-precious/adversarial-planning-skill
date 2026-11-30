@@ -1,0 +1,321 @@
+#!/usr/bin/env node
+/**
+ * Comprehensive verification suite for verified-planning/scripts/hook.mjs
+ * Includes regression tests for ALL prior A1-A6, A15 AND Round 1 R1-1 through R1-17 red-team findings.
+ */
+
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { classifyPrompt, shouldSkipDuplicateAgy } from "./hook.mjs";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const HOOK_PATH = join(__dirname, "hook.mjs");
+const SKILL_DIR = resolve(__dirname, "..");
+
+const cases = [
+  // --- Positive Mode 1 (CN/EN formal + colloquial R1-1, R1-2, R1-3, R1-6, R1-12, R1-13) ---
+  ["帮我做一份 AcmeSupply Q1 SEO×GEO 专家级完整框架和任务清单", true, "Mode 1", "Deep"],
+  ["帮我制定支付模块重构的分阶段执行方案与任务拆解", true, "Mode 1", "Deep"], // 支付 -> Deep!
+  ["帮我制定文章索引模块重构的分阶段执行方案与任务拆解", true, "Mode 1", "Standard"],
+  ["走 Lite 快速列个本周 5 篇旧博客 301 修补的任务清单", true, "Mode 1", "Lite"],
+  ["请帮我梳理一套完整的短视频矩阵运营路线图和行动计划", true, "Mode 1", "Standard"],
+  ["帮我规划一下接下来30天怎么做SEO", true, "Mode 1", "Standard"], // R1-1
+  ["给我排个下季度的工作计划", true, "Mode 1", "Standard"], // R1-1
+  ["帮我拆一下这个大需求成几个阶段", true, "Mode 1", "Standard"], // R1-1
+  ["整理一份完整的上线前核查清单", true, "Mode 1", "Standard"], // R1-1
+  ["帮我重做一下现在的运营方案", true, "Mode 1", "Standard"], // R1-1
+  ["帮我做个下季度的发布计划和上线清单", true, "Mode 1", "Standard"], // R1-1
+  ["帮我梳理一下接下来三个月的SEO规划和里程碑", true, "Mode 1", "Standard"], // R1-1
+  ["走 Lite 帮我 5 分钟列个受限品投放合规清单", true, "Mode 1", "DRAFT / UNVERIFIED"], // R1-1 + R1-12
+  ["Plan out our Q3 backend rewrite step by step", true, "Mode 1", "Standard"], // R1-2
+  ["Help me design an SEO strategy and action checklist", true, "Mode 1", "Standard"], // R1-2
+  ["Put together a 90-day growth plan for our B2B store", true, "Mode 1", "Standard"], // R1-2
+  ["Help me structure our Q4 engineering roadmap", true, "Mode 1", "Standard"], // R1-2
+  ["Can you outline a rollout plan for the v2 billing launch?", true, "Mode 1", "Standard"], // R1-2
+  ["Need a migration plan for moving from MySQL to Postgres", true, "Mode 1", "Deep"], // R1-2
+  ["Create a master framework for our Q3 SEO operations", true, "Mode 1", "Deep"],
+  ["Write a migration plan for moving PostgreSQL to v17", true, "Mode 1", "Deep"],
+  ["Draft an implementation plan for the new billing service", true, "Mode 1", "Standard"],
+  ["Make a sprint plan for next week", true, "Mode 1", "Lite"],
+  ["Revise our existing plan to drop TikTok", true, "Mode 1", "Standard"],
+  ["帮我把仓库里这 4 份打架的计划文档重构成一份唯一真源总框架", true, "Mode 1", "Deep"],
+  ["用 verified-planning 帮我改一下当前的SEO路线图", true, "Mode 1", "Standard"], // R1-3
+  ["用 verified-planning 制定一份修复线上支付 bug 的应急整改方案", true, "Mode 1", "Deep"], // R1-3
+  ["Write a migration plan to upgrade our React framework from v17 to v19", true, "Mode 1", "Deep"], // R1-3
+  ["制定一份 Next.js 升级迁移总框架，并在 Phase 1 编写脚本校验路由", true, "Mode 1", "Deep"], // R1-3
+  ["帮我查一下竞品然后整理一份完整的上线SOP", true, "Mode 1", "Standard"], // R1-3
+  ["帮我制定客服SOP，规范如何整理客户投诉回复", true, "Mode 1", "Standard"], // R1-3
+  ["帮我制定新产品上市验证和发布路线图", true, "Mode 1", "Standard"], // R1-3
+  ["用 verified-planning 帮我做一份应对 2026 Google 算法变化的 SEO 完整框架", true, "Mode 1", "Deep"],
+  ["Build a migration plan to invalidate stale Redis cache", true, "Mode 1", "Deep"],
+  // R1-6: Contingency SOP authoring stays Mode 1
+  ["制定一份如何处理任务与原计划冲突的异常应对SOP", true, "Mode 1", "Standard"],
+  ["做一个应对政策变了时如何调整现有方案的应急SOP", true, "Mode 1", "Deep"],
+  ["Create an SOP for handling when a vendor contradicts our current framework", true, "Mode 1", "Standard"],
+  // R1-12: Tier hint precision
+  ["按Lite先快速出个生产迁移任务清单", true, "Mode 1", "DRAFT / UNVERIFIED"],
+  ["按Lite先快速出个生产迁移草稿", true, "Mode 1", "DRAFT / UNVERIFIED"],
+  ["用 Lite 快速列个本周生产数据库迁移和隐私合规的任务清单", true, "Mode 1", "DRAFT / UNVERIFIED"],
+  ["Run a Lite verified-planning pass on our compliance rollout plan", true, "Mode 1", "DRAFT / UNVERIFIED"],
+  ["帮我快速列个本周用户隐私和支付资金对账任务清单", true, "Mode 1", "Deep"],
+  ["帮我做一个 2026 Google 算法更新应对策略的轻量任务清单", true, "Mode 1", "Deep"],
+  ["Run a Lite verified-planning pass to scope and check this week's refactor task list", true, "Mode 1", "Lite"], // plugin.json verbatim!
+  ["Create a lightweight sprint task list for this week", true, "Mode 1", "Lite"],
+  // R3-2 & R3-6: Health supplements, SSOT/Deep keywords, and Forced-Lite reminder branch
+  ["帮我做一个跨境健康补剂（含小红书 + 独立站）Q2 增长规划和任务清单，但我今天只有 5 分钟，先走 Lite", true, "Mode 1", "DRAFT / UNVERIFIED"],
+  ["仓库 docs/ 里有 3 份旧规划打架，帮我合并重构成一份 Standard/Deep 唯一真源框架和清单", true, "Mode 1", "Deep"],
+  ["帮我制定保健品独立站 FDA 功效宣称与广告审核的增长规划", true, "Mode 1", "Deep"],
+  // R5-9: Chained lookup-then-plan / lookup-then-verified-planning prompts MUST trigger
+  ["Look up Google FAQPage status and then use verified-planning to build an updated SEO roadmap", true, "Mode 1", "Standard"],
+  ["帮我查一下竞品政策，然后用 verified-planning 制定合规框架", true, "Mode 1", "Deep"],
+  ["帮我查一下竞品政策，再制定上线规划", true, "Mode 1", "Deep"],
+  // R6-3 & R6-6: Bare URL routes (/learn, /research, /plugin, /triage), openai.yaml default_prompt, and chained run/re-baseline MUST trigger!
+  ["帮我制定一份包含 /learn 和 /research 板块改版的 SEO 总框架和任务清单", true, "Mode 1", "Deep"],
+  ["Build a migration plan for our /learn and /research landing pages", true, "Mode 1", "Deep"],
+  ["Write a migration plan for our /plugin architecture upgrade", true, "Mode 1", "Deep"],
+  ["帮我制定一套客户工单 /triage 流程 SOP 和任务清单", true, "Mode 1", "Standard"],
+  ["Use $verified-planning to ground current facts, run four-track search and context-isolated adversarial review, produce an evidence-tiered framework, SOP, and rolling task list, or surgically update an existing plan after a mid-flight fact conflict.", true, "Mode 1", "Standard"],
+  ["Look up Google FAQPage status and then run verified-planning to build an updated SEO roadmap", true, "Mode 1", "Standard"],
+  // R7-5: Leading subpath/hyphenated URL routes & "via /learn" MUST trigger Mode 1
+  ["/learn/v2 板块改版，帮我制定一份 SEO 路线图和任务清单", true, "Mode 1", "Standard"],
+  ["/learn-more 页面改版，帮我制定一份 SEO 路线图和任务清单", true, "Mode 1", "Standard"],
+  ["Build a rollout plan for traffic routed via /learn and /research", true, "Mode 1", "Standard"],
+  // R1-13: Neutral slash prefixes
+  ["/goal 帮我规划一下接下来30天怎么做SEO", true, "Mode 1", "Standard"],
+  ["/plan 制定下季度的后端重构路线图", true, "Mode 1", "Standard"],
+
+  // --- Positive Mode 2 (Mid-Flight Conflict Reopen — R1-4, R1-5) ---
+  ["执行到一半发现西海岸仓其实是 3PL 仓，和原框架里的 GBP 任务冲突了，怎么调整", true, "Mode 2", "Level"],
+  ["刚才实测推翻了原计划里的 FAQPage 方案，需要局部重开更新任务清单", true, "Mode 2", "Level"],
+  ["我们做到一半发现政策变了，原方案里的 YouTube 挂购买链接走不通了", true, "Mode 2", "Level"],
+  ["A new policy fact contradicts our active roadmap's onboarding task, please re-baseline", true, "Mode 2", "Level"],
+  ["$verified-planning 冲突了，原路线图的预算假设被砍半", true, "Mode 2", "Level"],
+  ["刚才客户说预算只剩一半，之前的方案要改", true, "Mode 2", "Level"], // R1-4
+  ["实测发现这条路线走不通，得调整规划", true, "Mode 2", "Level"], // R1-4
+  ["刚查到新规把我们原计划的渠道禁了", true, "Mode 2", "Level"], // R1-4
+  ["Wait, our warehouse is actually a 3PL — that breaks the local SEO part of the plan", true, "Mode 2", "Level"], // R1-4
+  ["Our vendor just deprecated the v2 API, which invalidates Phase 2 of our migration plan", true, "Mode 2", "Level"], // R1-4
+  ["执行到一半客户说预算砍了，计划得调整", true, "Mode 2", "Level"], // R1-4
+  ["昨天测完发现原先定的电商集成方案行不通，得重新调整方案", true, "Mode 2", "Level"], // R1-4
+  ["刚确认 Google 已经退役了 FAQPage 富摘要，现有 SEO 框架里这块得重做", true, "Mode 2", "Level"], // R1-5
+  ["刚才发现之前的假设错了，我们需要调整目前的执行计划", true, "Mode 2", "Level"], // R1-5
+  ["We just learned our merchant category is prohibited, so our rollout plan won't work — let's revise the rollout plan", true, "Mode 2", "Level"], // R1-5
+  ["New evidence shows our current Q3 SEO plan is banned by Google policy — let's update our current plan", true, "Mode 2", "Level"], // R1-5
+  ["老板刚否决了 YouTube 渠道，我们要更新当前的推广路线图", true, "Mode 2", "Level"], // R1-5
+  ["$verified-planning 帮我重开冲突：刚才发现之前定的供应商停产了", true, "Mode 2", "Level"], // R1-5
+  // R6-3 & R6-6: Mode 2 with bare URL routes & chained lookup-then-re-baseline
+  ["执行到一半发现我们的 /learn 和 /research 页面被搜索引擎屏蔽了，和原 SEO 框架冲突，需要调整", true, "Mode 2", "Level"],
+  ["Check if our West Coast warehouse is a 3PL, and if so re-baseline our current roadmap", true, "Mode 2", "Level"],
+  ["帮我确认一下西海岸仓是不是 3PL，如果是的话就重开冲突调整原框架", true, "Mode 2", "Level"],
+  // R7-4: Explicit $verified-planning re-baseline mentioning "framework, SOP, and rolling task list" & chained task list re-baseline MUST route to Mode 2
+  ["Use $verified-planning to re-baseline our framework, SOP, and rolling task list after our warehouse turned out to be a 3PL", true, "Mode 2", "Level"],
+  ["$verified-planning 冲突重开：原框架的前提推翻了，请重开并更新我们的 framework, SOP, and rolling task list", true, "Mode 2", "Level"],
+  ["Check if our West Coast warehouse is a 3PL, and if so re-baseline our current task list", true, "Mode 2", "Level"],
+
+  // --- Negative Non-Triggers (MUST NOT fire — R1-7 through R1-13) ---
+  ["Google FAQPage 富摘要现在是不是已经退役了？帮我查一下", false, null, null],
+  ["帮我解释一下这份 SOP", false, null, null],
+  ["帮我翻译一下这份 project plan", false, null, null],
+  ["帮我总结一下这个路线图", false, null, null],
+  ["解释一下什么是 NavBoost 和 Q*", false, null, null],
+  ["帮我把这段英文翻译成中文", false, null, null],
+  ["Tell me how philosophy handles contradictory claims", false, null, null],
+  ["Fix the merge conflict in our React framework", false, null, null],
+  ["Reopen PR #42 for the web framework", false, null, null],
+  ["写个脚本把任务清单导出为 CSV", false, null, null],
+  ["Write a bash script to validate our SOP markdown", false, null, null], // R1-8
+  ["写一个 Python 脚本把任务清单导出为 CSV", false, null, null], // R1-8
+  ["写一个脚本校验我们的 SOP 文档", false, null, null], // R1-8
+  ["Create a CLI tool to lint our task list", false, null, null], // R1-8
+  ["帮我用 React 写一个任务清单页面", false, null, null], // R1-8
+  ["帮我 git commit 刚才改好的任务清单", false, null, null],
+  ["Write a unit test for the task list component", false, null, null],
+  ["Create a React component to render a task list", false, null, null],
+  ["帮我修一下 verified-planning 插件里的 hook.mjs bug", false, null, null],
+  // R1-7: trivial ops, reads, execution, exports, software frameworks, interface sketches
+  ["帮我把任务清单里的错别字改一下", false, null, null],
+  ["读一下这份路线图然后告诉我第3点写了什么", false, null, null],
+  ["帮我看一下任务清单里还有几项没做", false, null, null],
+  ["这份执行计划什么时候出的？", false, null, null],
+  ["任务清单里哪些没做？", false, null, null],
+  ["技术方案第2列的数据对吗", false, null, null],
+  ["Update the typo in our task list", false, null, null],
+  ["帮我把这份 SOP 发到飞书群里", false, null, null],
+  ["帮我删掉过期的任务清单文件", false, null, null],
+  ["照着任务清单把第2项做了", false, null, null],
+  ["按任务清单把 P0-1 做完", false, null, null],
+  ["帮我按现有总框架推进 Phase 1 的下一个工作包", false, null, null],
+  ["帮我按照这份 SOP 执行今天的发布", false, null, null],
+  ["Follow the task list and make the homepage CSS changes", false, null, null],
+  ["帮我把刚敲定的执行方案转成 Ticket", false, null, null],
+  ["帮我对比一下这两个前端框架的性能", false, null, null],
+  ["帮我选一个 Python 后端框架", false, null, null],
+  ["帮我看看这个 Vue 框架报错怎么修", false, null, null],
+  ["帮我给这个微服务设计一下技术方案和接口签名", false, null, null],
+  // R1-9: Q&A about verified-planning / URLs / explain how to write
+  ["What is verified-planning?", false, null, null],
+  ["帮我解释一下 verified-planning 是干嘛的", false, null, null],
+  ["把 verified-planning 的文档总结给我看看", false, null, null],
+  ["请参考 https://example.com/verified-planning-guide 帮我查一下术语", false, null, null],
+  ["Explain how to write a good SOP", false, null, null],
+  ["Can you explain how to build a project plan?", false, null, null],
+  ["Summarize our project plan and write a Slack message to the team", false, null, null],
+  ["帮我把这份执行计划总结一下，顺便写封邮件发给老板", false, null, null],
+  // R1-10: 0->1 product discovery
+  ["我想做一个面向美国宝妈的 AI 玩具新产品，帮我做 0→1 需求验证和市场 CDD", false, null, null],
+  ["我想验证一个新想法有没有人买单，帮我出个行动计划", false, null, null],
+  ["I want to validate a new product idea from scratch — build a customer discovery action plan", false, null, null],
+  // R1-11: natural opt-outs
+  ["不要用 verified-planning，直接帮我改代码", false, null, null],
+  ["不需要 verified-planning，帮我快速列个本周任务清单", false, null, null],
+  ["不要走 verified-planning，直接给我列个行动计划", false, null, null],
+  ["Skip verified-planning and draft a quick roadmap", false, null, null],
+  ["Draft a sprint plan without verified-planning", false, null, null],
+  ["Don't invoke verified-planning, just make a task list", false, null, null],
+  ["verified-planning 不用触发，直接帮我列个任务清单", false, null, null],
+  // R1-13: @[Quote], fenced code, @file, other slash commands
+  ["@[Quote] 这是我们之前写的完整框架和任务清单，包含合规SOP\n\n帮我解释一下上面第 2 点是什么意思", false, null, null],
+  ["@[Quote] verified-planning 支持三档模式\n\n把上面这段翻译成英文", false, null, null],
+  ["```md\n# Master Framework & Task List\n```\n帮我把上面这段 markdown 里的拼写错误改一下", false, null, null],
+  ["@docs/seo-geo-master-framework-2026.md 帮我总结一下这份总框架", false, null, null],
+  ["/bro 帮我解释一下这份路线图", false, null, null],
+  ["/ketchup 帮我总结一下我们总框架的进展", false, null, null],
+  ["/unslop 帮我润色一下这份执行方案的措辞", false, null, null],
+  // R4B-2 & R4B-3: Sibling Antigravity /skill, Codex $skill, and "figure it out" triggers MUST NOT be hijacked
+  ["/orchestrate-projects 帮我规划并推进下季度多阶段执行计划", false, null, null],
+  ["/poteto-mode 帮我制定一个多PR迁移计划", false, null, null],
+  ["/research 帮我调研竞品并列一份行动清单", false, null, null],
+  ["/to-spec draft an implementation plan for billing", false, null, null],
+  ["$figure-it-out build a migration plan for moving from MySQL to Postgres", false, null, null],
+  ["$architect design an operational framework for the billing rewrite", false, null, null],
+  ["figure it out: build a migration plan for moving from MySQL to Postgres", false, null, null],
+  // R5-5: Mid-prompt Codex "Use $<skill>" & Chinese "请用 /<skill>" sibling calls MUST NOT be hijacked
+  ["Use $poteto-mode to build a migration plan for auth", false, null, null],
+  ["Use $architect to design an operational framework for billing", false, null, null],
+  ["Use $figure-it-out to create a rollout plan for migrating MySQL to Postgres", false, null, null],
+  ["Use $orchestrate-projects to map out our Q3 multi-stage execution plan", false, null, null],
+  ["请用 /poteto-mode 帮我制定多PR迁移计划", false, null, null],
+  ["用 $orchestrate-projects 帮我制定下季度多阶段执行计划", false, null, null],
+  ["请用 $research 帮我查一下竞品并列一份行动清单", false, null, null],
+  ["$codebase-design design an architecture framework for our backend", false, null, null],
+  ["/improve-codebase-architecture outline an architecture refactoring plan", false, null, null],
+  // R6-3: Backticked sibling skill invocations MUST NOT be hijacked
+  ["Use `$poteto-mode` to build a migration plan for auth", false, null, null],
+  ["请用 `/poteto-mode` 帮我制定多PR迁移计划", false, null, null],
+  // R7-5: No-space Chinese Codex $skill invocations MUST NOT be hijacked
+  ["请用$poteto-mode帮我制定多PR迁移计划", false, null, null],
+  ["用$orchestrate-projects帮我制定下季度多阶段执行计划", false, null, null],
+  ["用$research帮我调研竞品并列一份行动清单", false, null, null],
+  ["帮我修一下登录接口这个 500 报错", false, null, null],
+  ["Fix this failing unit test in auth.ts", false, null, null],
+  ["今天天气怎么样", false, null, null],
+];
+
+let passed = 0;
+for (const [prompt, expectMatch, expectModePrefix, expectTierSubstr] of cases) {
+  const res = classifyPrompt(prompt);
+  assert.equal(res.matched, expectMatch, `Prompt "${prompt}" expected matched=${expectMatch}, got ${JSON.stringify(res)}`);
+  if (expectMatch) {
+    assert.ok(res.mode.startsWith(expectModePrefix), `Prompt "${prompt}" expected mode ${expectModePrefix}, got ${res.mode}`);
+    if (expectTierSubstr) {
+      assert.ok(res.tierHint.includes(expectTierSubstr), `Prompt "${prompt}" expected tierHint containing "${expectTierSubstr}", got "${res.tierHint}"`);
+    }
+  }
+  passed++;
+}
+
+function runHook(payload, env = {}, scriptPath = HOOK_PATH) {
+  const out = spawnSync(process.execPath, [scriptPath], {
+    input: typeof payload === "string" ? payload : JSON.stringify(payload),
+    encoding: "utf8",
+    env: { ...process.env, ...env },
+  });
+  assert.equal(out.status, 0, `Hook exited non-zero: ${out.stderr}`);
+  return JSON.parse(out.stdout.trim());
+}
+
+const convId = `test-conv-${Date.now()}`;
+const agyPrompt = "帮我做一个完整的 B2B 增长框架和任务清单";
+
+// E2E 1: Agy PreInvocation + numeric-string initialNumSteps (R1-15)
+const r1 = runHook({ hookEventName: "PreInvocation", invocationNum: 0, initialNumSteps: "1", conversationId: convId, lastUserInput: agyPrompt });
+assert.ok(r1.injectSteps?.[0]?.systemMessage?.systemMessage?.includes("verified-planning Hook Triggered"));
+const r1Dup = runHook({ hookEventName: "PreInvocation", invocationNum: 0, initialNumSteps: 1, conversationId: convId, lastUserInput: agyPrompt });
+assert.deepEqual(r1Dup, {}, "String '1' and numeric 1 must deduplicate identically");
+const r1NextTurn = runHook({ hookEventName: "PreInvocation", invocationNum: 0, initialNumSteps: "12", conversationId: convId, lastUserInput: agyPrompt });
+assert.ok(r1NextTurn.injectSteps?.[0]?.systemMessage?.systemMessage?.includes("verified-planning Hook Triggered"), "Numeric-string step '12' != '1' must re-fire");
+
+// E2E 2: invocationNum > 0 suppressed even with dedup off
+const rMid = runHook({ hookEventName: "PreInvocation", invocationNum: 1, initialNumSteps: 1, conversationId: convId, lastUserInput: agyPrompt }, { VERIFIED_PLANNING_HOOK_DEDUP: "off" });
+assert.deepEqual(rMid, {});
+
+// E2E 3: R1-14 large >128KB payloads MUST still trigger!
+const rLarge1 = runHook({ hookEventName: "PreInvocation", invocationNum: 0, initialNumSteps: 1, conversationId: `${convId}-lg1`, lastUserInput: "帮我把下面这份旧文档重构成一份唯一真源总框架和任务清单：\n" + "A".repeat(140000) });
+assert.ok(rLarge1.injectSteps?.[0]?.systemMessage?.systemMessage?.includes("Mode 1"), ">128KB pasted legacy doc must trigger Mode 1");
+const rLarge2 = runHook({ hookEventName: "PreInvocation", invocationNum: 0, initialNumSteps: 1, conversationId: `${convId}-lg2`, lastUserInput: "帮我做一份完整的 SEO 总框架和任务清单", extraContext: "X".repeat(140000) });
+assert.ok(rLarge2.injectSteps?.[0]?.systemMessage?.systemMessage?.includes("Mode 1"), ">128KB payload with large metadata must trigger Mode 1");
+
+// E2E 4: R1-17 Codex non-UserPromptSubmit events ignored; UserPromptSubmit triggers & resolves symlinked Codex SKILL_PATH (CI-portable!)
+const tmpCodexTree = mkdtempSync(join(tmpdir(), "vp-codex-symlink-"));
+try {
+  const symlinkedSkillDir = join(tmpCodexTree, "verified-planning");
+  symlinkSync(SKILL_DIR, symlinkedSkillDir, "dir");
+  const symlinkedHook = join(symlinkedSkillDir, "scripts", "hook.mjs");
+
+  const rCodexSS = runHook({ hook_event_name: "SessionStart", session_id: `${convId}-c`, prompt: agyPrompt }, {}, symlinkedHook);
+  assert.deepEqual(rCodexSS, {}, "Codex SessionStart must emit {}");
+  const rCodexPTU = runHook({ hook_event_name: "PreToolUse", session_id: `${convId}-c`, prompt: agyPrompt }, {}, symlinkedHook);
+  assert.deepEqual(rCodexPTU, {}, "Codex PreToolUse must emit {}");
+  const codexPayload = { hook_event_name: "UserPromptSubmit", session_id: `${convId}-c`, prompt: "执行到一半发现原框架假设冲突了，需局部重开" };
+  const rCodex1 = runHook(codexPayload, {}, symlinkedHook);
+  const rCodex2 = runHook(codexPayload, {}, symlinkedHook);
+  assert.ok(rCodex1.hookSpecificOutput?.additionalContext?.includes(join(symlinkedSkillDir, "SKILL.md")));
+  assert.ok(rCodex2.hookSpecificOutput?.additionalContext?.includes("Mode 2"));
+} finally {
+  rmSync(tmpCodexTree, { recursive: true, force: true });
+}
+
+// E2E 5: Malformed JSON fails open cleanly
+assert.deepEqual(runHook("{broken json"), {});
+
+// E2E 6: R1-16 Atomic concurrent dedup race & expired cleanup sweep
+const tmpDedupDir = mkdtempSync(join(tmpdir(), "vp-race-test-"));
+try {
+  const [raceA, raceB, raceC] = await Promise.all([
+    shouldSkipDuplicateAgy("race-conv", 5, agyPrompt, tmpDedupDir),
+    shouldSkipDuplicateAgy("race-conv", 5, agyPrompt, tmpDedupDir),
+    shouldSkipDuplicateAgy("race-conv", 5, agyPrompt, tmpDedupDir),
+  ]);
+  const winners = [raceA, raceB, raceC].filter((skipped) => !skipped).length;
+  assert.equal(winners, 1, `Atomic wx dedup must allow exactly 1 concurrent winner, got ${winners}`);
+
+  // Seed 35 fresh + 40 expired markers, verify expired are swept
+  const oldTime = new Date(Date.now() - 72 * 60 * 60 * 1000);
+  for (let i = 0; i < 35; i++) writeFileSync(join(tmpDedupDir, `a-fresh-${i}.lock`), "{}");
+  for (let i = 0; i < 40; i++) {
+    const p = join(tmpDedupDir, `z-expired-${i}.lock`);
+    writeFileSync(p, "{}");
+    utimesSync(p, oldTime, oldTime);
+  }
+  await shouldSkipDuplicateAgy("sweep-conv", 1, "new prompt", tmpDedupDir);
+  const { readdirSync } = await import("node:fs");
+  const remainingExpired = readdirSync(tmpDedupDir).filter((f) => f.startsWith("z-expired-")).length;
+  assert.equal(remainingExpired, 0, `All 40 expired markers must be swept, ${remainingExpired} remained`);
+} finally {
+  rmSync(tmpDedupDir, { recursive: true, force: true });
+}
+
+// E2E 7: R3-2 Forced-Lite reminder branch must direct Guardrail 4 chat-only DRAFT/UNVERIFIED (NOT Gate 2 / red-team!)
+const rForcedLite = runHook({ hookEventName: "PreInvocation", invocationNum: 0, initialNumSteps: 1, conversationId: `${convId}-fl`, lastUserInput: "帮我做一个跨境健康补剂（含小红书 + 独立站）Q2 增长总框架和任务清单，先走 Lite" });
+const flMsg = rForcedLite.injectSteps?.[0]?.systemMessage?.systemMessage || "";
+assert.ok(flMsg.includes("Guardrail 4") && flMsg.includes("chat-only"), `Expected Forced-Lite Guardrail 4 guidance, got: ${flMsg}`);
+assert.ok(!flMsg.includes("pass Human Gate 2"), `Forced-Lite reminder must NOT demand Gate 2: ${flMsg}`);
+
+// E2E 8: Kill switch
+assert.deepEqual(runHook({ hookEventName: "PreInvocation", invocationNum: 0, initialNumSteps: 1, conversationId: `${convId}-off`, lastUserInput: agyPrompt }, { VERIFIED_PLANNING_HOOK: "off" }), {});
+
+console.log(`ALL ${passed} classification cases + 8 E2E/concurrency/large-payload hook suites PASSED.`);

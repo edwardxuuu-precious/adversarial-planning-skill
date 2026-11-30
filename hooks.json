@@ -1,0 +1,11 @@
+{
+  "verified-planning-router": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "PATH=\"$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\" node ./skills/verified-planning/scripts/hook.mjs",
+        "timeout": 5
+      }
+    ]
+  }
+}

@@ -1,0 +1,6 @@
+interface:
+  display_name: "Verified Planning"
+  short_description: "Evidence-verified frameworks, SOPs, task lists & reopen"
+  default_prompt: "Use $verified-planning to ground current facts, run four-track search and context-isolated adversarial review, produce an evidence-tiered framework, SOP, and rolling task list, or surgically update an existing plan after a mid-flight fact conflict."
+policy:
+  allow_implicit_invocation: true

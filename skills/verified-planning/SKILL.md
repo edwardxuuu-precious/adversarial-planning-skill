@@ -5,7 +5,7 @@ license: MIT
 compatibility: Requires Node.js >=18 (zero external dependencies). Works with Antigravity, OpenAI Codex, and Claude Code.
 metadata:
   author: edwardxuuu-precious
-  version: "1.5.0"
+  version: "1.5.1"
 ---
 
 # Verified Planning

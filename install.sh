@@ -250,11 +250,18 @@ let data = {};
 let targetFile = configFile;
 let origMode = null;
 
+// Preserve both live and dangling dotfiles-managed symlinks by resolving the symlink target chain!
+let isSymlink = false;
+try {
+  isSymlink = fs.lstatSync(configFile).isSymbolicLink();
+} catch {
+  isSymlink = false;
+}
+
 if (fs.existsSync(configFile)) {
-  // Preserve dotfiles-managed symlinks by resolving real target file & mode!
   targetFile = fs.realpathSync(configFile);
   origMode = fs.statSync(targetFile).mode;
-  const raw = fs.readFileSync(targetFile, "utf8").trim();
+  const raw = fs.readFileSync(targetFile, "utf8").replace(/^\uFEFF/, "").trim();
   if (raw) {
     try {
       data = JSON.parse(raw);
@@ -263,6 +270,18 @@ if (fs.existsSync(configFile)) {
       process.exit(1);
     }
   }
+} else if (isSymlink) {
+  let cur = configFile;
+  for (let depth = 0; depth < 16; depth++) {
+    try {
+      if (!fs.lstatSync(cur).isSymbolicLink()) break;
+      const linkTarget = fs.readlinkSync(cur);
+      cur = path.resolve(path.dirname(cur), linkTarget);
+    } catch {
+      break;
+    }
+  }
+  targetFile = cur;
 }
 
 if (!data || typeof data !== "object" || Array.isArray(data)) {
@@ -369,7 +388,7 @@ const dryRun = process.argv[3] === "1";
 
 const targetFile = fs.realpathSync(configFile);
 const origMode = fs.statSync(targetFile).mode;
-const raw = fs.readFileSync(targetFile, "utf8").trim();
+const raw = fs.readFileSync(targetFile, "utf8").replace(/^\uFEFF/, "").trim();
 if (!raw) {
   console.log(`  -> Empty config file; skipping.`);
   process.exit(0);

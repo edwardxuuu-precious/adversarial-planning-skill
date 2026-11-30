@@ -43,3 +43,11 @@ jobs:
           test ! -e "$TMP_HOME/.claude/skills/verified-planning"
           ! grep -q "verified-planning/scripts/hook.mjs" "$TMP_HOME/.codex/hooks.json"
           ! grep -q "verified-planning/scripts/hook.mjs" "$TMP_HOME/.claude/settings.json"
+          # Verify dangling dotfiles symlink preservation on install
+          mkdir -p "$TMP_HOME/dotfiles" "$TMP_HOME/.claude"
+          rm -f "$TMP_HOME/.claude/settings.json"
+          ln -s "$TMP_HOME/dotfiles/claude-settings.json" "$TMP_HOME/.claude/settings.json"
+          HOME="$TMP_HOME" ./install.sh --claude-code
+          test -L "$TMP_HOME/.claude/settings.json"
+          test -f "$TMP_HOME/dotfiles/claude-settings.json"
+          grep -q "verified-planning/scripts/hook.mjs" "$TMP_HOME/dotfiles/claude-settings.json"

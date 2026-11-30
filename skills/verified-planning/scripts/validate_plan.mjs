@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Structural, evidence-provenance, workspace, L3-sweep, and audit-trace quality gate
- * for verified-planning SSOT deliverables (v1.5.0).
+ * for verified-planning SSOT deliverables (v1.5.1).
  *
  * Usage:
  *   node validate_plan.mjs <plan.md> [--tier lite|standard|deep]
@@ -164,10 +164,14 @@ export function stripFencedCodeBlocks(md, preserveLineNumbers = false) {
   return out.join("\n");
 }
 
+function stripHtmlComments(md, preserveLineNumbers = false) {
+  return String(md || "").replace(/<!--[\s\S]*?-->/g, (m) => (preserveLineNumbers ? m.replace(/[^\n]/g, "") : ""));
+}
+
 function blankFrontmatterAndFencesPreserveLines(rawMd) {
   const { body, lineCount } = parseLeadingFrontmatter(String(rawMd || "").replace(/^\uFEFF/, ""));
   const blankPrefix = lineCount > 0 ? Array(lineCount).fill("").join("\n") + "\n" : "";
-  return blankPrefix + stripFencedCodeBlocks(body, true);
+  return blankPrefix + stripHtmlComments(stripFencedCodeBlocks(body, true), true);
 }
 
 export function splitTableRow(line) {
@@ -248,7 +252,7 @@ export function parseMarkdownTables(text) {
 }
 
 function getTopPreambleLines(bodyText, maxLines = 8) {
-  const lines = stripFencedCodeBlocks(bodyText).split(/\r?\n/);
+  const lines = stripHtmlComments(stripFencedCodeBlocks(bodyText)).split(/\r?\n/);
   const preamble = [];
   for (const raw of lines) {
     const l = raw.trim();
@@ -291,8 +295,8 @@ export function hasTopSupersededOrDraftBanner(rawMd) {
   if (hasTopDraftBanner(body)) return true;
   const preambleLines = getTopPreambleLines(body, 8);
   const TOP_STATUS_RE =
-    /^(?:>\s*)?(?:[^\p{L}\p{N}\s]{1,4}\s*)?(?:\*\*)?(?:Status|状态)(?:\*\*)?\s*[:：]\s*(?:\*\*)?\s*(?:(?:Superseded|Terminated|Archived|Deprecated)\b|已废止|已替代|已归档)/iu;
-  return preambleLines.some((l) => TOP_STATUS_RE.test(l));
+    /^(?:>\s*)?(?:[^\p{L}\p{N}\s]{1,4}\s*)?(?:Status|状态)\s*[:：]\s*(?:(?:Superseded|Terminated|Archived|Deprecated)\b|已废止|已替代|已归档)/iu;
+  return preambleLines.some((l) => TOP_STATUS_RE.test(l.replace(/\*\*|__/g, "")));
 }
 
 function stripExclusionAndL3Lines(text) {
@@ -681,7 +685,7 @@ export function loadProjectConfig(configPath) {
   if (!st.isFile()) {
     throw new Error(`Config path is not a regular file: ${configPath}`);
   }
-  const raw = readFileSync(configPath, "utf8");
+  const raw = readFileSync(configPath, "utf8").replace(/^\uFEFF/, "");
   const parsed = JSON.parse(raw);
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error(`Invalid config in ${configPath}: expected a JSON object`);
@@ -744,7 +748,7 @@ export function validateTraceLog(tracePath, tier = "deep") {
     if (!st.isFile()) {
       return { ok: false, entries: 0, errors: [`TRACE_UNREADABLE: ${tracePath} is not a regular file.`], warnings };
     }
-    raw = readFileSync(tracePath, "utf8");
+    raw = readFileSync(tracePath, "utf8").replace(/^\uFEFF/, "");
   } catch (err) {
     return { ok: false, entries: 0, errors: [`TRACE_UNREADABLE: ${err.message}`], warnings };
   }
@@ -1071,7 +1075,7 @@ export function auditWorkspace({
     }
   }
   const planDir = absPlanPath ? dirname(absPlanPath) : wsRoot;
-  const cleanedPlan = stripFencedCodeBlocks(stripLeadingFrontmatter(String(planText || "")));
+  const cleanedPlan = stripHtmlComments(stripFencedCodeBlocks(stripLeadingFrontmatter(String(planText || ""))));
 
   // 1. Local relative Markdown link verification (strictly relative to planDir + workspace containment!)
   const linkedCompanionRealpaths = new Set();
@@ -1168,7 +1172,12 @@ export function auditWorkspace({
         // Split camelCase ("migrationPlan" -> "migration Plan") before checking word boundaries
         const splitStem = rawStem.replace(/([a-z])([A-Z])/g, "$1 $2");
         if (!PLAN_FILE_ASCII_RE.test(splitStem) && !PLAN_FILE_CJK_RE.test(rawStem)) continue;
-        const rawDoc = readFileSync(fullReal, "utf8");
+        let rawDoc;
+        try {
+          rawDoc = readFileSync(fullReal, "utf8");
+        } catch {
+          continue;
+        }
         if (!hasTopSupersededOrDraftBanner(rawDoc)) {
           unsuperseded.push(rel);
         }
@@ -1184,14 +1193,14 @@ export function auditWorkspace({
 
   // 3. Deferred tracker sync & config.tracker coherence check
   const topLines = cleanedPlan.split(/\r?\n/).slice(0, 20).join("\n");
-  if (/(?:Canvas|Tracker)\s+Sync\*?\*?\s*:\s*deferred\b/i.test(topLines)) {
+  if (/(?:Canvas|Tracker)\s+Sync(?:\*\*|__)?\s*[:：]\s*(?:\*\*|__)?\s*`?deferred\b/i.test(topLines)) {
     warnings.push(`DEFERRED_TRACKER_SYNC: Governance Metadata records a deferred board/tracker sync; sync when tracker MCP/CLI is available.`);
   }
   if (
     config?.tracker &&
     typeof config.tracker.boardId === "string" &&
     config.tracker.boardId.trim() &&
-    /(?:Canvas|Tracker)\s+Sync\*?\*?\s*:\s*not_bound\b/i.test(topLines)
+    /(?:Canvas|Tracker)\s+Sync(?:\*\*|__)?\s*[:：]\s*(?:\*\*|__)?\s*`?not_bound\b/i.test(topLines)
   ) {
     warnings.push(
       `TRACKER_SYNC_MISMATCH: .verified-planning.json binds tracker "${config.tracker.boardId}" while Governance Metadata declares "not_bound".`
@@ -1339,7 +1348,7 @@ export function validatePlanContent(rawText, tier, options = {}) {
 
   const withoutBom = String(rawText || "").replace(/^\uFEFF/, "");
   const withoutFrontmatter = stripLeadingFrontmatter(withoutBom);
-  const text = stripFencedCodeBlocks(withoutFrontmatter);
+  const text = stripHtmlComments(stripFencedCodeBlocks(withoutFrontmatter));
   const len = text.trim().length;
   const minLen = resolvedTier === "deep" ? 2500 : resolvedTier === "standard" ? 900 : 220;
   if (len < minLen) {
@@ -1658,6 +1667,10 @@ export function validatePlanContent(rawText, tier, options = {}) {
       } catch {
         errors.push(`TRACE_UNREADABLE: cannot resolve config.traceLogPath "${config.traceLogPath}".`);
       }
+    } else if (resolvedTier === "deep") {
+      warnings.push(
+        `MISSING_CONFIGURED_TRACE: .verified-planning.json specifies traceLogPath "${config.traceLogPath}" which does not exist yet.`
+      );
     }
   }
   if (effectiveTracePath) {

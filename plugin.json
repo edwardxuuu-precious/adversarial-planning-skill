@@ -1,7 +1,7 @@
 {
   "name": "verified-planning",
   "displayName": "Verified Planning (Adversarial Frameworks & Plans)",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "Independent, evidence-verified workflow for turning project goals into adversarially tested frameworks, SOPs, rolling task lists, and mid-flight conflict re-baselines across Antigravity, Codex, and Claude Code.",
   "author": {
     "name": "Edward",

@@ -459,6 +459,9 @@ const roundAHookChecks = [
   ["Migrate our Lite tier billing system with a full migration plan", true, "Mode 1", "Deep (any-1"],
   ["Build a migration plan to fix our billing plan API 403 error", true, "Mode 1", "Deep (any-1"],
   ["帮我制定一套修复现有价格方案接口报 403 的应急整改方案和上线计划", true, "Mode 1", "Standard"],
+  // v1.5.1 regressions: leading zero-width format chars must not bypass sibling slash suppression
+  ["\u200B/ketchup 帮我制定总框架和任务清单", false, null, null],
+  ["\u2060/bro 总结一下这份路线图", false, null, null],
 ];
 for (const [p, expMatch, expMode, expTier] of roundAHookChecks) {
   const res = classifyPrompt(p);
@@ -496,4 +499,37 @@ try {
   rmSync(symRoot, { recursive: true, force: true });
 }
 
-console.log(`ALL ${passed + 2 + roundAHookChecks.length} classification cases + 11 E2E/concurrency/large-payload/Claude/config hook suites PASSED.`);
+// E2E 12: v1.5.1 >4MB stdin fail-open cap (M10), UTF-8 BOM in .verified-planning.json, and non-regular FIFO config non-blocking guard
+const hardRoot = mkdtempSync(join(tmpdir(), "vp-hook-hard-"));
+try {
+  // 12a. >4MB stdin payload must fail open cleanly with {}
+  const hugeRaw = JSON.stringify({ prompt: "帮我制定一套支付网关生产迁移总框架 " + "X".repeat(4.5 * 1024 * 1024) });
+  const rHuge = spawnSync(process.execPath, [HOOK_PATH], { input: hugeRaw, encoding: "utf8", timeout: 5000 });
+  assert.equal(rHuge.status, 0, `>4MB stdin must exit 0, stderr=${rHuge.stderr}`);
+  assert.deepEqual(JSON.parse(rHuge.stdout.trim()), {}, ">4MB stdin must fail open with {}");
+
+  // 12b. UTF-8 BOM in .verified-planning.json must parse cleanly
+  const bomWs = join(hardRoot, "bom-ws");
+  mkdirSync(bomWs, { recursive: true });
+  writeFileSync(join(bomWs, ".verified-planning.json"), "\uFEFF" + JSON.stringify({ defaultSsotPath: "docs/BOM-SSOT.md" }), "utf8");
+  const rBom = runHook({ hook_event_name: "UserPromptSubmit", cwd: bomWs, prompt: "Help me build a quarterly roadmap and task list" });
+  assert.ok((rBom.hookSpecificOutput?.additionalContext || "").includes("docs/BOM-SSOT.md"), "UTF-8 BOM in .verified-planning.json must load cleanly");
+
+  // 12c. Non-regular FIFO .verified-planning.json must never hang loadWorkspaceConfig()
+  const fifoWs = join(hardRoot, "fifo-ws");
+  mkdirSync(fifoWs, { recursive: true });
+  const fifoRes = spawnSync("mkfifo", [join(fifoWs, ".verified-planning.json")], { encoding: "utf8" });
+  if (fifoRes.status === 0) {
+    const rFifo = spawnSync(process.execPath, [HOOK_PATH], {
+      input: JSON.stringify({ hook_event_name: "UserPromptSubmit", cwd: fifoWs, prompt: "Help me build a quarterly roadmap and task list" }),
+      encoding: "utf8",
+      timeout: 3000,
+    });
+    assert.equal(rFifo.status, 0, "FIFO .verified-planning.json must not hang or crash hook.mjs");
+    assert.ok(JSON.parse(rFifo.stdout.trim()).hookSpecificOutput?.additionalContext?.includes("Mode 1"), "FIFO config must fail open to default classification");
+  }
+} finally {
+  rmSync(hardRoot, { recursive: true, force: true });
+}
+
+console.log(`ALL ${passed + 2 + roundAHookChecks.length} classification cases + 12 E2E/concurrency/large-payload/Claude/config hook suites PASSED.`);

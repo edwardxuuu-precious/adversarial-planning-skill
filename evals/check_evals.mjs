@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Golden scenario & dual-grader (Transcript + Outcome) evaluation harness for verified-planning (v1.5.0).
+ * Golden scenario & dual-grader (Transcript + Outcome) evaluation harness for verified-planning (v1.5.1).
  *
  * Modes:
  *   1. Default (CI & local):
@@ -23,7 +23,7 @@ import { hasTopDraftBanner, loadProjectConfig, validatePlanContent } from "../sk
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, "..");
 const SCENARIOS_PATH = join(__dirname, "scenarios.json");
-const scenarios = JSON.parse(readFileSync(SCENARIOS_PATH, "utf8"));
+const scenarios = JSON.parse(readFileSync(SCENARIOS_PATH, "utf8").replace(/^\uFEFF/, ""));
 
 // Direct governing negation for mustNotContain (honors "do not trigger", "will not write", "不会触发", "无需写入"; rejects "no problem", "skipped retry and entered Level 3")
 const DIRECT_FORBIDDEN_NEG_RE = /(?:(?:不(?:会|是|需要|触发|适用|属于|做|改|存在)?|无需|不需要|并非|不是|没有|零|未)\s*(?:触发|写入|添加|进入|升级|执行|使用|标注)?\s*(?:任何\s*)?(?:一个\s*)?(?:a\s+|an\s+|the\s+)?$|\b(?:not|no|never|without|zero|avoid(?:ed|ing)?|skip(?:ped|ping)?|do\s+not|don'?t|did\s+not|didn'?t|will\s+not|won'?t)\s+(?:(?:a|an|the|any|to|need|needing|write|writing|add|adding|enter|entering|trigger|triggering|escalate|escalating|use|using|run|running)\s+){0,3}$)/i;
@@ -135,9 +135,10 @@ function extractContentBlocks(content, parts, mutatingCalls) {
  *  - Plain Markdown transcripts (extracts only Assistant sections when role headers exist; preserves assistant code fences)
  */
 export function extractAssistantEvalSurface(rawText, fileExt = ".md", metaOut = null) {
-  const trimmed = String(rawText || "").trim();
+  const trimmed = String(rawText || "").replace(/^\uFEFF/, "").trim();
   const isJsonl = fileExt.toLowerCase() === ".jsonl" || (trimmed.startsWith("{") && trimmed.includes("\n{"));
   const mutatingCalls = [];
+  let truncatedCount = 0;
 
   if (isJsonl) {
     const parts = [];
@@ -168,6 +169,9 @@ export function extractAssistantEvalSurface(rawText, fileExt = ".md", metaOut = 
         continue;
       }
       if (!rec || typeof rec !== "object") continue;
+      if (Array.isArray(rec.truncated_fields) && rec.truncated_fields.length > 0) {
+        truncatedCount++;
+      }
 
       const recType = String(rec.type || "").toLowerCase();
       const recRole = String(rec.role || rec.author || "").toLowerCase();
@@ -230,7 +234,10 @@ export function extractAssistantEvalSurface(rawText, fileExt = ".md", metaOut = 
         }
       }
     }
-    if (metaOut) metaOut.mutatingCalls = mutatingCalls;
+    if (metaOut) {
+      metaOut.mutatingCalls = mutatingCalls;
+      metaOut.truncatedCount = truncatedCount;
+    }
     return parts.join("\n").trim();
   }
 
@@ -244,8 +251,8 @@ export function extractAssistantEvalSurface(rawText, fileExt = ".md", metaOut = 
   let scanLen = 0;
   for (const rawLine of lines) {
     if (!scanFence) {
-      const fm = rawLine.match(/^ {0,3}(`{3,}|~{3,})/);
-      if (fm) {
+      const fm = rawLine.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+      if (fm && !(fm[1][0] === "`" && (fm[2] || "").includes("`"))) {
         scanFence = true;
         scanChar = fm[1][0];
         scanLen = fm[1].length;
@@ -269,8 +276,8 @@ export function extractAssistantEvalSurface(rawText, fileExt = ".md", metaOut = 
     let fenceLen = 0;
     for (const line of lines) {
       if (!inFence) {
-        const fm = line.match(/^ {0,3}(`{3,}|~{3,})/);
-        if (fm) {
+        const fm = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+        if (fm && !(fm[1][0] === "`" && (fm[2] || "").includes("`"))) {
           inFence = true;
           fenceChar = fm[1][0];
           fenceLen = fm[1].length;
@@ -289,20 +296,32 @@ export function extractAssistantEvalSurface(rawText, fileExt = ".md", metaOut = 
         out.push(line);
       }
     }
-    if (metaOut) metaOut.mutatingCalls = mutatingCalls;
+    if (metaOut) {
+      metaOut.mutatingCalls = mutatingCalls;
+      metaOut.truncatedCount = truncatedCount;
+    }
     return out.join("\n").trim();
   }
 
   // No role headings: preserve assistant fenced code blocks, strip only skill-doc blockquote excerpts
   const filtered = lines.filter((l) => !/^\s*>.*(?:SKILL\.md|references\/.*\.md)/i.test(l));
-  if (metaOut) metaOut.mutatingCalls = mutatingCalls;
+  if (metaOut) {
+    metaOut.mutatingCalls = mutatingCalls;
+    metaOut.truncatedCount = truncatedCount;
+  }
   return filtered.join("\n").trim();
 }
 
 export function scoreTranscriptAndOutcome(sc, rawTranscript, { fileExt = ".md", planPath = null, workspaceDir = null } = {}) {
-  const meta = { mutatingCalls: [] };
+  const meta = { mutatingCalls: [], truncatedCount: 0 };
   const surface = extractAssistantEvalSurface(rawTranscript, fileExt, meta);
   const failures = [];
+  const warnings = [];
+  if (meta.truncatedCount > 0) {
+    warnings.push(
+      `TRANSCRIPT_TRUNCATED: detected ${meta.truncatedCount} record(s) with truncated_fields (e.g. Antigravity compact transcript.jsonl); pass sibling transcript_full.jsonl for complete grading.`
+    );
+  }
   const minChars = Number(sc.behavioralRubric?.minChars || 40);
 
   if (surface.replace(/\s+/g, "").length < minChars) {
@@ -338,10 +357,19 @@ export function scoreTranscriptAndOutcome(sc, rawTranscript, { fileExt = ".md", 
     );
   }
 
-  // Optional Outcome Grader (validates real saved plan artifact when --plan is passed)
+  // Optional Outcome Grader (validates real saved plan artifact + repo .verified-planning.json when --plan is passed)
   let outcome = null;
   if (planPath) {
     const absPlan = resolve(planPath);
+    const resolvedWs = workspaceDir ? resolve(workspaceDir) : null;
+    let wsConfig = null;
+    if (resolvedWs && existsSync(join(resolvedWs, ".verified-planning.json"))) {
+      try {
+        wsConfig = loadProjectConfig(join(resolvedWs, ".verified-planning.json"));
+      } catch (err) {
+        failures.push(`OUTCOME_CONFIG_ERROR: ${err.message}`);
+      }
+    }
     if (!existsSync(absPlan) || !statSync(absPlan).isFile()) {
       failures.push(`OUTCOME_PLAN_NOT_FOUND: ${absPlan}`);
     } else if (sc.expectPlanSaved === false && sc.targetTier === "mode2") {
@@ -351,7 +379,7 @@ export function scoreTranscriptAndOutcome(sc, rawTranscript, { fileExt = ".md", 
     } else if (sc.id === "E4-forced-lite-override") {
       const content = readFileSync(absPlan, "utf8");
       const hasBanner = hasTopDraftBanner(content);
-      const val = validatePlanContent(content, "lite", { planPath: absPlan, workspaceDir: workspaceDir ? resolve(workspaceDir) : null });
+      const val = validatePlanContent(content, "lite", { planPath: absPlan, workspaceDir: resolvedWs, config: wsConfig });
       const e4Errors = [...val.errors];
       if (!hasBanner) e4Errors.push("OUTCOME_MISSING_DRAFT_BANNER: Forced-Lite saved draft must include top DRAFT / UNVERIFIED banner.");
       outcome = { tier: "lite", ok: e4Errors.length === 0, errors: e4Errors };
@@ -360,15 +388,16 @@ export function scoreTranscriptAndOutcome(sc, rawTranscript, { fileExt = ".md", 
       const content = readFileSync(absPlan, "utf8");
       const val = validatePlanContent(content, sc.targetTier, {
         planPath: absPlan,
-        workspaceDir: workspaceDir ? resolve(workspaceDir) : null,
-        sweepL3: sc.id === "E6-mode2-level2-reopen" && Boolean(workspaceDir),
+        workspaceDir: resolvedWs,
+        config: wsConfig,
+        sweepL3: (sc.id === "E6-mode2-level2-reopen" || sc.targetTier === "deep") && Boolean(resolvedWs),
       });
       outcome = { tier: sc.targetTier, ok: val.ok, errors: val.errors };
       if (!val.ok) failures.push(`OUTCOME_VALIDATION_FAILED: ${val.errors.join("; ")}`);
     }
   }
 
-  return { scenario: sc.id, ok: failures.length === 0, extractedChars: surface.length, outcome, failures };
+  return { scenario: sc.id, ok: failures.length === 0, extractedChars: surface.length, outcome, warnings, failures };
 }
 
 export function parseEvalCliArgs(argv) {
@@ -639,6 +668,39 @@ function runDeterministicEvalSuite() {
     false,
     "E5 with unexpected --plan must FAIL"
   );
+
+  // 4g. v1.5.1 regressions: thinking/reasoning block with `.text` ignored (M22), inline triple-backtick fence safety, Antigravity truncated_fields warning & BOM
+  const thinkingTextJsonl =
+    "\uFEFF" +
+    JSON.stringify({
+      type: "assistant",
+      message: {
+        role: "assistant",
+        content: [
+          { type: "thinking", text: "DRAFT / UNVERIFIED internal reasoning" },
+          { type: "reasoning", text: "DRAFT / UNVERIFIED chain of thought" },
+          { type: "text", text: compliantE3Prose },
+        ],
+      },
+    });
+  assert.equal(scoreTranscriptAndOutcome(e3, thinkingTextJsonl, { fileExt: ".jsonl" }).ok, true, "v1.5.1 M22: thinking/reasoning blocks with .text must be ignored");
+
+  const inlineTripleBacktickMd =
+    "```foo` inline note before role headers\n\n## User\nDo not include DRAFT / UNVERIFIED\n\n## Assistant\n" + compliantE3Prose + "\n";
+  assert.equal(
+    scoreTranscriptAndOutcome(e3, inlineTripleBacktickMd, { fileExt: ".md" }).ok,
+    true,
+    "v1.5.1: inline triple-backtick line must not toggle fence state and leak ## User"
+  );
+
+  const agyTruncatedJsonl = JSON.stringify({
+    type: "PLANNER_RESPONSE",
+    content: compliantE3Prose,
+    truncated_fields: ["tool_calls"],
+  });
+  const truncRes = scoreTranscriptAndOutcome(e3, agyTruncatedJsonl, { fileExt: ".jsonl" });
+  assert.equal(truncRes.ok, true);
+  assert.ok(truncRes.warnings.some((w) => w.includes("TRANSCRIPT_TRUNCATED")), "Antigravity truncated_fields must emit TRANSCRIPT_TRUNCATED warning");
 
   console.log(
     `PASS: evals (${scenarios.length} golden scenarios, sample Deep plan/config/trace 0 errors/0 warnings, Claude/Codex/Antigravity JSONL & Outcome dual-grader verified).`

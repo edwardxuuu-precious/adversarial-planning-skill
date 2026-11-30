@@ -2,6 +2,29 @@
 
 All notable changes to `verified-planning` (`adversarial-planning-skill`) are documented in this file.
 
+## [1.5.1] - 2026-11-30
+
+Hardened through a 10-methodology verification gauntlet: mutation testing (25 mutants), property-based/ReDoS/Unicode fuzzing (1,000 iterations), security & symlink-loop pentesting, 4 live cold-start subagent E2E runs graded on real runtime JSONL transcripts (`E3` Mode 1 Deep with real Gate 2 pause, `E4` Forced-Lite, `E5` Transient 502, `E6` Mode 2 Level 2 Reopen), cross-runtime protocol tests, multi-format corpus dogfooding, and 50x concurrency / 2,000-file / 10 MB transcript stress tests.
+
+### Fixed
+- **Crash & Hang Prevention (`validate_plan.mjs`, `hook.mjs`)**:
+  - Wrapped `readFileSync` inside `scanDocsDir` (`validate_plan.mjs`) so unreadable (`chmod 000`) files in `docs/` fail gracefully instead of throwing uncaught `EACCES`.
+  - Guarded `loadWorkspaceConfig()` (`hook.mjs`) with `statSync().isFile()` and a 256 KB size cap so non-regular `.verified-planning.json` paths (e.g., FIFOs/sockets) never hang the hook.
+- **Anti-Spoofing, Bold-Colon & UTF-8 BOM Hardening (`validate_plan.mjs`, `hook.mjs`, `evals/check_evals.mjs`, `install.sh`)**:
+  - Added `stripHtmlComments()` outside fenced code blocks so hidden `<!-- DRAFT / UNVERIFIED -->` or `<!-- Status: Superseded -->` comments can no longer spoof top banners or bypass bareback Lite / strict-workspace gates.
+  - Fixed double-bold `> **Status:** **Superseded**` and bold-colon `- **Tracker Sync:** deferred` / `not_bound` detection.
+  - Emitted `MISSING_CONFIGURED_TRACE` warning on Deep plans when `.verified-planning.json` specifies a `traceLogPath` that does not exist yet.
+  - Stripped UTF-8 BOM (`\uFEFF`) across `.verified-planning.json`, `planning-trace.jsonl`, `scenarios.json`, transcripts, and `install.sh` hook configs for full Windows/CRLF+BOM compatibility.
+  - Stripped invisible zero-width format characters (`\u200B–\u200D`, `\u2060`, `\uFEFF`) in `normalizePrompt()` so leading ZWSP cannot bypass sibling slash suppression.
+- **Dual-Grader & Dotfiles Safety (`evals/check_evals.mjs`, `install.sh`)**:
+  - Applied CommonMark backtick info-string guard in Markdown transcript fence scanning so inline triple-backtick spans (`` ```foo` ``) never toggle fence state permanently.
+  - Detected `truncated_fields` on Antigravity compact `transcript.jsonl` files and emitted a `TRANSCRIPT_TRUNCATED` warning pointing to `transcript_full.jsonl`; auto-loaded `.verified-planning.json` during `--workspace` Outcome grading.
+  - Preserved dangling dotfiles symlinks in `install.sh` (`merge_user_prompt_hook`) by resolving the symlink chain via `lstatSync`/`readlinkSync` instead of clobbering the symlink into a regular file.
+
+### Verification
+- **Mutation Testing**: **24/24 non-equivalent mutants killed (100.0% effective; 96.0% raw with 1 equivalent defensive guard)** after locking all previously surviving non-equivalent mutants (`M10`, `M16`, `M17`, `M21`).
+- **Full Suite (`verify_all.mjs`)**: **216 hook classification cases + 12 E2E suites + 42 validator regression suites + 6 golden dual-grader scenarios** passing with 0 errors and 0 warnings.
+
 ## [1.5.0] - 2026-11-30
 
 Hardened through 4 additional independent adversarial research & red-team rounds (`Round A`–`Round D`) aligned with 2025–2026 `agentskills.io`, Claude Code Hooks, OpenAI Codex CLI Hooks, and Anthropic Agent Eval standards.

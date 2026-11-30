@@ -6,7 +6,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1094,9 +1094,94 @@ try {
     "lite"
   );
   assert.equal(rcDetNegLite.ok, true, `Round C Minor #2: clean determiner negators must PASS Lite: ${JSON.stringify(rcDetNegLite.errors)}`);
+
+  // 42. v1.5.1 10-round gauntlet & mutation-killer regressions:
+  //     M16 (docs/ symlink escape), M17 (gate2 < latest stage3), M21 (YAML CJK status),
+  //     3.1 (chmod 000 unreadable doc in docs/), 3.5 (missing configured trace warning),
+  //     3.7b/c (double-bold Status & bold-colon Tracker Sync), 8.2 (CRLF+BOM config/trace), 8.4 (HTML comment banner spoofing)
+  assert.equal(hasTopSupersededOrDraftBanner("---\nstatus: 已废止\n---\n# 旧方案"), true, "M21: YAML frontmatter CJK status: 已废止 must pass");
+  assert.equal(hasTopSupersededOrDraftBanner("# Old Plan\n\n> **Status:** **Superseded** by new framework\n"), true, "3.7b: double-bold **Status:** **Superseded** must pass");
+  assert.equal(hasTopDraftBanner("# Quick Plan\n\n<!-- DRAFT / UNVERIFIED -->\n\n## Tasks\n"), false, "8.4a: HTML comment <!-- DRAFT / UNVERIFIED --> must NOT spoof banner");
+  assert.equal(hasTopSupersededOrDraftBanner("# Competing Plan\n\n<!-- Status: Superseded -->\n\n## Tasks\n"), false, "8.4b: HTML comment <!-- Status: Superseded --> must NOT spoof banner");
+  const sneakyCommentLite = validatePlanContent(
+    "# Quick Plan\n\n<!-- DRAFT / UNVERIFIED -->\n\n## Tasks\n" +
+      "- Execute production migration and payment compliance cutover directly tomorrow without approval.\n".repeat(4),
+    "lite"
+  );
+  assert.equal(sneakyCommentLite.ok, false, "8.4a: Bareback high-risk Lite with hidden HTML DRAFT comment MUST FAIL");
+
+  // 3.7c: bold-colon & backticked Tracker Sync deferred / not_bound detection
+  const boldColonPlan = makeValidPlan().replace("# Checkout Platform Refactor Master Framework (v1)\n", "# Checkout Platform Refactor Master Framework (v1)\n\n- **Tracker Sync:** `deferred`\n");
+  const rBoldDeferred = validatePlanContent(boldColonPlan, "deep", { planPath: wsPlanPath, workspaceDir: wsDir });
+  assert.ok(rBoldDeferred.warnings.some((w) => w.includes("DEFERRED_TRACKER_SYNC")), "3.7c: **Tracker Sync:** `deferred` must emit DEFERRED_TRACKER_SYNC");
+  const boldNotBoundPlan = makeValidPlan().replace("# Checkout Platform Refactor Master Framework (v1)\n", "# Checkout Platform Refactor Master Framework (v1)\n\n- **Tracker Sync:** `not_bound`\n");
+  const rBoldNotBound = validatePlanContent(boldNotBoundPlan, "deep", {
+    planPath: wsPlanPath,
+    workspaceDir: wsDir,
+    config: { tracker: { type: "linear", boardId: "ENG-99" } },
+  });
+  assert.ok(rBoldNotBound.warnings.some((w) => w.includes("TRACKER_SYNC_MISMATCH")), "3.7c: **Tracker Sync:** `not_bound` with bound boardId must emit TRACKER_SYNC_MISMATCH");
+
+  // 3.5: Missing configured traceLogPath on Deep plan emits MISSING_CONFIGURED_TRACE warning
+  const rMissCfgTrace = validatePlanContent(makeValidPlan(), "deep", {
+    planPath: wsPlanPath,
+    workspaceDir: wsDir,
+    config: { traceLogPath: "docs/does-not-exist-trace.jsonl" },
+  });
+  assert.ok(
+    rMissCfgTrace.warnings.some((w) => w.includes("MISSING_CONFIGURED_TRACE")),
+    `3.5: missing configured traceLogPath on Deep must warn, got: ${JSON.stringify(rMissCfgTrace.warnings)}`
+  );
+
+  // M17: gate2 timestamp preceding latest stage3 critic timestamp MUST FAIL TRACE_OUT_OF_ORDER
+  const m17GateBeforeS3 = join(wsDir, "trace-m17-order.jsonl");
+  writeFileSync(
+    m17GateBeforeS3,
+    [
+      JSON.stringify({ ts: "2026-11-30T10:00:00Z", stage: "stage1", actor: "coordinator", action: "negative_search", verdict: "confirmed_l1", evidence: "https://docs.example.com" }),
+      JSON.stringify({ ts: "2026-11-30T10:05:00Z", stage: "stage3", actor: "fact_policy_hunter", action: "challenge_F1", verdict: "flagged_major", evidence: "https://docs.example.com/ban" }),
+      JSON.stringify({ ts: "2026-11-30T10:20:00Z", stage: "stage3", actor: "reality_feasibility_breaker", action: "challenge_R1", verdict: "clean", evidence: "src/app.ts verified" }),
+      JSON.stringify({ ts: "2026-11-30T10:10:00Z", stage: "gate2", actor: "human", action: "approve_skeleton", verdict: "approved", evidence: "Gate 2 option (a)" }),
+    ].join("\n") + "\n",
+    "utf8"
+  );
+  const rM17 = runCli(["--tier", "deep", "--check-trace", m17GateBeforeS3, wsPlanPath]);
+  assert.equal(rM17.status, 1, "M17: final gate2 preceding latest stage3 MUST FAIL");
+  assert.ok(JSON.parse(rM17.stdout).errors.some((e) => e.includes("TRACE_OUT_OF_ORDER")));
+
+  // 8.2: UTF-8 BOM + CRLF in config & trace JSONL must parse cleanly
+  const bomCfgPath = join(wsDir, "bom-config.json");
+  const bomTracePath = join(wsDir, "bom-trace.jsonl");
+  writeFileSync(bomCfgPath, "\uFEFF" + JSON.stringify({ forbiddenTerms: ["NonExistentTermX"] }, null, 2).replace(/\n/g, "\r\n"), "utf8");
+  writeFileSync(bomTracePath, "\uFEFF" + readFileSync(rbDateOnlyTrace, "utf8").replace(/\n/g, "\r\n"), "utf8");
+  const rBomCli = runCli(["--tier", "deep", "--config", bomCfgPath, "--check-trace", bomTracePath, wsPlanPath]);
+  assert.equal(rBomCli.status, 0, `8.2: UTF-8 BOM + CRLF config & trace must PASS, stderr=${rBomCli.stderr}`);
+
+  // M16 (symlink in docs/ escaping workspace ignored by scanDocsDir) & 3.1 (chmod 000 unreadable doc in docs/ does not crash)
+  const extOutside = mkdtempSync(join(tmpdir(), "vp-m16-ext-"));
+  const m16Ws = mkdtempSync(join(tmpdir(), "vp-m16-ws-"));
+  mkdirSync(join(m16Ws, "docs"), { recursive: true });
+  const m16Plan = join(m16Ws, "docs", "master-plan.md");
+  writeFileSync(m16Plan, makeValidPlan(), "utf8");
+  const unreadableDoc = join(m16Ws, "docs", "unreadable-roadmap.md");
+  try {
+    writeFileSync(join(extOutside, "external-competing-plan.md"), "# External Unsuperseded Plan\nNo banner.\n", "utf8");
+    symlinkSync(join(extOutside, "external-competing-plan.md"), join(m16Ws, "docs", "escaped-plan.md"));
+    writeFileSync(unreadableDoc, "# Unreadable Roadmap\nNo banner.\n", "utf8");
+    if (typeof process.getuid === "function" && process.getuid() !== 0) {
+      chmodSync(unreadableDoc, 0o000);
+    }
+    const rM16 = runCli(["--tier", "deep", "--workspace", m16Ws, "--strict-workspace", m16Plan]);
+    assert.equal(rM16.status, 0, `M16/3.1: escaped docs/ symlink & chmod 000 doc must not crash or fail --strict-workspace: stderr=${rM16.stderr} stdout=${rM16.stdout}`);
+    assert.deepEqual(JSON.parse(rM16.stdout).workspaceAudit.unsupersededPlans, []);
+  } finally {
+    try { chmodSync(unreadableDoc, 0o644); } catch {}
+    rmSync(m16Ws, { recursive: true, force: true });
+    rmSync(extOutside, { recursive: true, force: true });
+  }
 } finally {
   rmSync(wsDir, { recursive: true, force: true });
 }
 
 rmSync(tmpFixtureDir, { recursive: true, force: true });
-console.log("ALL 41 validate_plan.mjs regression suites (100% self-contained & CI-portable, covering R2..R7 + v1.4/v1.5) PASSED.");
+console.log("ALL 42 validate_plan.mjs regression suites (100% self-contained & CI-portable, covering R2..R7 + v1.4/v1.5.1) PASSED.");

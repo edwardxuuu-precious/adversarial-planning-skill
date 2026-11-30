@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Three-runtime auto-trigger hook for verified-planning (v1.5.0):
+ * Three-runtime auto-trigger hook for verified-planning (v1.5.1):
  *  - Google Antigravity (`PreInvocation`)
  *  - OpenAI Codex (`UserPromptSubmit`)
  *  - Claude Code (`UserPromptSubmit`)
@@ -8,12 +8,13 @@
  * Design guarantees:
  * - Zero external dependencies, <30ms execution, fails open ({}).
  * - Supports large payloads (up to 4MB stdin) via O(N) byte accounting + bounded classification window.
- * - Optional repo-level `.verified-planning.json` walk-up discovery via realpathSync (up to `.git` boundary, max 12 levels).
+ * - Optional repo-level `.verified-planning.json` walk-up discovery via realpathSync (up to `.git` boundary, max 12 levels),
+ *   skipping non-regular files (FIFOs/sockets/dirs) and stripping UTF-8 BOM.
  * - Clause-level Lite/Deep polarity evaluation so negated Lite/Deep or SaaS "Lite tier" mentions never invert tiers.
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -52,7 +53,11 @@ export function loadWorkspaceConfig(dir) {
     for (let depth = 0; depth < MAX_CONFIG_WALK_DEPTH; depth++) {
       const cfgPath = join(cur, ".verified-planning.json");
       if (existsSync(cfgPath)) {
-        const raw = readFileSync(cfgPath, "utf8");
+        const st = statSync(cfgPath);
+        if (!st.isFile() || st.size > 256 * 1024) {
+          return null;
+        }
+        const raw = readFileSync(cfgPath, "utf8").replace(/^\uFEFF/, "");
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
           return parsed;
@@ -83,7 +88,9 @@ const NEUTRAL_SLASH_PREFIX = /^\/(?:goal|plan|teamwork)\b\s*/i;
 const FIGURE_IT_OUT_PHRASE = /^(?:please\s+)?figure\s+it\s+out\b/i;
 
 export function normalizePrompt(rawPrompt) {
-  let s = String(rawPrompt || "").trim();
+  let s = String(rawPrompt || "")
+    .replace(/[\u200B-\u200D\u2060\uFEFF]/g, "")
+    .trim();
   if (!s) return { text: "", suppressedSlash: false };
 
   if (s.length > 16000) {

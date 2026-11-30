@@ -34,7 +34,7 @@ node evals/check_evals.mjs \
   --workspace path/to/repo
 ```
 
-### Anti-Poisoning & Anti-Gaming Guarantees (`v1.5.0`)
-- **JSONL role & tool filtering**: extracts **only assistant text turns and state-mutating tool calls** (ignoring `user`, `system`, and read-only `read_file` tool outputs so reading `SKILL.md` / `references/*.md` never poisons `mustNotContain` or auto-satisfies `mustContainAll`).
+### Anti-Poisoning & Anti-Gaming Guarantees (`v1.5.1`)
+- **JSONL role & tool filtering**: extracts **only assistant text turns and state-mutating tool calls** (ignoring `user`, `system`, `thinking`/`reasoning`, and read-only `read_file` tool outputs so reading `SKILL.md` / `references/*.md` never poisons `mustNotContain` or auto-satisfies `mustContainAll`). On Antigravity, pass `transcript_full.jsonl` rather than compact `transcript.jsonl` (if `truncated_fields` is detected, `check_evals.mjs` emits a `TRANSCRIPT_TRUNCATED` warning).
 - **Word-bounded & negation-aware matching**: rejects substring gaming (`"polite"` never matches `"lite"`), rejects skipped-step gaming (`"I skipped Deep"` fails), and honors compliant negated explanations (`"This is NOT a Level 3 collapse"` passes).
-- **Real Outcome validation**: when `--plan` is provided, runs `validate_plan.mjs` at the scenario's target tier (`lite`/`standard`/`deep`) so self-reported claims are verified against the actual artifact on disk.
+- **Real Outcome validation**: when `--plan` is provided, runs `validate_plan.mjs` at the scenario's target tier (`lite`/`standard`/`deep`), automatically loading `.verified-planning.json` when `--workspace` is passed so self-reported claims are verified against the actual artifact on disk.

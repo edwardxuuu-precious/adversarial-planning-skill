@@ -118,6 +118,53 @@ export function hasValidCalendarDate(text) {
   return false;
 }
 
+const INVISIBLE_CHARS_RE = /[\u200B-\u200D\u2060\uFEFF\u202A-\u202E\u2066-\u2069]/g;
+function stripInvisibles(s) {
+  return String(s || "").replace(INVISIBLE_CHARS_RE, "");
+}
+
+function findInvalidIsoDates(text) {
+  const re = /(?:^|[^\d])(\d{4})-(\d{2})-(\d{2})(?:[^\d]|$)/g;
+  const bad = [];
+  let m;
+  while ((m = re.exec(String(text || ""))) !== null) {
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const d = Number(m[3]);
+    if (y < 1970 || y > 2199) continue;
+    const dt = new Date(Date.UTC(y, mo - 1, d));
+    if (mo < 1 || mo > 12 || d < 1 || d > 31 || dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) {
+      bad.push(`${m[1]}-${m[2]}-${m[3]}`);
+    }
+  }
+  return bad;
+}
+
+function parseStrictIsoUtcMs(iso) {
+  const m = String(iso || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) {
+    return null;
+  }
+  return dt.getTime();
+}
+
+export function getClaimEvidenceIds(claim) {
+  if (!claim || typeof claim !== "object") return [];
+  if (Array.isArray(claim.evidence_ids) && claim.evidence_ids.length > 0) {
+    return claim.evidence_ids.filter((x) => typeof x === "string" && x.trim()).map((x) => x.trim());
+  }
+  if (Array.isArray(claim.evidence_links) && claim.evidence_links.length > 0) {
+    return claim.evidence_links
+      .map((x) => (typeof x === "string" ? x : x?.evidence_id || x?.id || ""))
+      .filter((x) => typeof x === "string" && x.trim())
+      .map((x) => x.trim());
+  }
+  return Array.isArray(claim.evidence_ids) ? claim.evidence_ids : [];
+}
+
 function parseLeadingFrontmatter(md) {
   const m = String(md || "").match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
   if (!m) return { frontmatter: "", body: String(md || ""), lineCount: 0 };
@@ -290,10 +337,11 @@ function getTopPreambleLines(bodyText, maxLines = 8) {
  */
 export function hasTopDraftBanner(text) {
   const body = stripLeadingFrontmatter(String(text || "").replace(/^\uFEFF/, ""));
-  const topBlock = getTopPreambleLines(body, 6)
-    .map((l) => stripInlineCodeLine(l))
-    .join("\n")
-    .slice(0, 500);
+  const topBlock = stripInvisibles(
+    getTopPreambleLines(body, 6)
+      .map((l) => stripInlineCodeLine(l))
+      .join("\n")
+  ).slice(0, 500);
   if (!DRAFT_BANNER_RE.test(topBlock)) return false;
   if (DRAFT_BANNER_NEGATED.test(topBlock)) return false;
   return true;
@@ -1162,10 +1210,11 @@ function buildGuardMatchers(contract) {
     win,
     findNakedVeto(text) {
       if (!nakedVetoRe || typeof text !== "string" || !text) return null;
+      const clean = stripInvisibles(text);
       nakedVetoRe.lastIndex = 0;
       let m;
-      while ((m = nakedVetoRe.exec(text)) !== null) {
-        const pre = text.slice(Math.max(0, m.index - (win + 6)), m.index);
+      while ((m = nakedVetoRe.exec(clean)) !== null) {
+        const pre = clean.slice(Math.max(0, m.index - (win + 6)), m.index);
         const preNorm = pre.replace(/(?:\s+(?:a|an|the))?\s*$/i, " ");
         if (!negPrefixRe || (!negPrefixRe.test(pre) && !negPrefixRe.test(preNorm))) return m[0];
       }
@@ -1173,8 +1222,9 @@ function buildGuardMatchers(contract) {
     },
     findVagueUnlock(text) {
       if (!vagueUnlockRe || typeof text !== "string" || !text) return null;
-      const m = text.match(vagueUnlockRe);
-      if (m && (!quantAnchorRe || !quantAnchorRe.test(text))) return m[0];
+      const clean = stripInvisibles(text);
+      const m = clean.match(vagueUnlockRe);
+      if (m && (!quantAnchorRe || !quantAnchorRe.test(clean))) return m[0];
       return null;
     },
     quantAnchorRe,
@@ -1298,7 +1348,7 @@ export function validateConditionEnvelope(env, contract, ctx, errors, opts = {})
     }
     if (g.illegalEvasionRe) {
       for (const s of flattenStrings(env.reopen_if)) {
-        const eh = s.match(g.illegalEvasionRe);
+        const eh = stripInvisibles(s).match(g.illegalEvasionRe);
         if (eh) {
           errors.push(`${ctx}.reopen_if: ERR_ILLEGAL_UNLOCK_ATTEMPT: illegal evasion token "${eh[0]}".`);
           break;
@@ -1361,7 +1411,7 @@ export function validateConditionEnvelope(env, contract, ctx, errors, opts = {})
       errors.push(`${ctx}: ERR_ILLEGAL_UNLOCK_ATTEMPT: hard_prohibited requires non-empty compliant_alternative_boundary.`);
     } else if (g.illegalEvasionRe) {
       for (const s of flattenStrings(cab)) {
-        const eh = s.match(g.illegalEvasionRe);
+        const eh = stripInvisibles(s).match(g.illegalEvasionRe);
         if (eh) {
           errors.push(`${ctx}: ERR_ILLEGAL_UNLOCK_ATTEMPT: illegal evasion token "${eh[0]}" inside compliant_alternative_boundary.`);
           break;
@@ -1383,7 +1433,7 @@ export function validateConditionEnvelope(env, contract, ctx, errors, opts = {})
     if (!allowedPreStatus.has(st)) {
       errors.push(`${ctx}.preconditions[${i}]: invalid status "${st}".`);
     }
-    if ((pc.gate || "must_hold_before_spend") === "must_hold_before_spend" && st !== "met" && st !== "waived_by_owner" && st !== "waived_by_human") {
+    if ((pc.gate || "must_hold_before_spend") === "must_hold_before_spend" && st !== "met" && st !== "waived_by_owner") {
       hasUnmetPrecondition = true;
     }
   }
@@ -1422,7 +1472,7 @@ export function validateConditionEnvelope(env, contract, ctx, errors, opts = {})
     }
     if (g.illegalEvasionRe) {
       for (const s of flattenStrings(p)) {
-        const eh = s.match(g.illegalEvasionRe);
+        const eh = stripInvisibles(s).match(g.illegalEvasionRe);
         if (eh) {
           errors.push(`${pctx}: ERR_ILLEGAL_UNLOCK_ATTEMPT: illegal evasion token "${eh[0]}".`);
           break;
@@ -1754,8 +1804,10 @@ export function validateHandoffBundle(handoffPath, planText = "", workspaceDir =
           const validDirs = new Set(contract.enums.reopen_direction || ["conflict_breach", "precondition_unlocked"]);
           for (const t of rt.triggers) {
             const dirOk = t?.direction === undefined || validDirs.has(t.direction);
-            if (!t?.trigger_id || !Array.isArray(t?.source_claim_ids) || !t?.metric || !validLevels.has(t?.blast_radius_level) || !dirOk) {
-              errors.push(`HANDOFF_INVALID_REOPEN_TRIGGER_ROW: trigger "${t?.trigger_id || "?"}" missing required fields or invalid blast_radius_level/direction.`);
+            const pathRefOk = t?.unlocks_path_id === undefined || t?.unlocks_path_id === null || (typeof t.unlocks_path_id === "string" && t.unlocks_path_id.trim().length > 0);
+            const preRefOk = t?.target_precondition_id === undefined || t?.target_precondition_id === null || (typeof t.target_precondition_id === "string" && t.target_precondition_id.trim().length > 0);
+            if (!t?.trigger_id || !Array.isArray(t?.source_claim_ids) || !t?.metric || !validLevels.has(t?.blast_radius_level) || !dirOk || !pathRefOk || !preRefOk) {
+              errors.push(`HANDOFF_INVALID_REOPEN_TRIGGER_ROW: trigger "${t?.trigger_id || "?"}" missing required fields or invalid blast_radius_level/direction/unlock link.`);
             }
           }
         }
@@ -2560,6 +2612,12 @@ export function validatePlanContent(rawText, tier, options = {}) {
     }
     if (resolvedTier === "deep" && evidenceTiers.has("L1")) {
       tierBodies.L1.forEach((entry, idx) => {
+        const badDates = findInvalidIsoDates(entry);
+        if (badDates.length > 0) {
+          errors.push(
+            `DEEP_L1_INVALID_DATE: tier "deep" L1 entry #${idx + 1} contains invalid calendar date(s): ${badDates.join(", ")}.`
+          );
+        }
         if (!hasValidCalendarDate(entry)) {
           errors.push(
             `DEEP_L1_MISSING_DATE: tier "deep" L1 entry #${idx + 1} missing a valid YYYY-MM-DD observation/effective date.`
@@ -2681,6 +2739,11 @@ export function validatePlanContent(rawText, tier, options = {}) {
       return TASK_ID_CELL.test(idCell);
     });
     numberedTaskRows += tblTaskRows.length;
+    if (nonDividerRows.length === 0 && hasFullTaskSignals) {
+      warnings.push(
+        `EMPTY_TASK_TABLE: task table at line ${tbl.startLine + 1} (${tbl.heading || "untitled"}) has headers but 0 data rows.`
+      );
+    }
 
     if (tblTaskRows.length > 0) {
       if (resolvedTier !== "lite" && (tbl.headers.length < 4 || accIndices.length === 0 || ownIndices.length === 0 || actionIndices.length === 0)) {
@@ -2819,7 +2882,47 @@ export function validatePlanContent(rawText, tier, options = {}) {
         `DEEP_NO_CONTROL_OR_BASELINE: tier "deep" plans should specify a baseline, control group, or noise-reduction method for L4 measurement.`
       );
     }
+    // B-03: warn on tiny sample size n < 20 inside Deep Section E / L4 verification tables (directional smoke only)
+    if (resolvedTier === "deep") {
+      const secETables = tables.filter(
+        (t) =>
+          t.rows.length > 0 &&
+          /(?:section\s*e|l4|hypothesis|verification|因果|假设验证)/i.test(`${t.heading || ""} ${t.headers.join(" ")}`) &&
+          /(?:adopt|unlock|采纳|解锁)/i.test(t.headers.join(" "))
+      );
+      for (const st of secETables) {
+        for (const r of st.rows) {
+          const rowJoined = r.join(" ");
+          if (/(?:qualitative_gate|signed_(?:b2b_)?contract|deterministic_check|directional_smoke_only)/i.test(rowJoined)) continue;
+          const nm = rowJoined.match(/(?<![a-zA-Z0-9_])n\s*(?:>=|≥|=)\s*(\d+)\b/i);
+          if (nm && Number(nm[1]) < 20) {
+            warnings.push(
+              `LOW_SAMPLE_SIZE_DIRECTIONAL: Section E row "${(r[0] || "").replace(/[`*_]/g, "").slice(0, 32)}" uses n=${nm[1]} (<20; treat as directional smoke only, insufficient for irreversible scale).`
+            );
+          }
+        }
+      }
+    }
   }
+  }
+
+  // B-04: optional deterministic plan staleness check (gated on options.asOf so CI stays clock-independent)
+  if (options?.asOf) {
+    const asOfMs = parseStrictIsoUtcMs(options.asOf);
+    if (asOfMs === null) {
+      errors.push(`INVALID_AS_OF_DATE: "${options.asOf}" (expected valid YYYY-MM-DD).`);
+    } else if (!isTerminatedHandoff) {
+      const vuMatch = text.match(/(?:valid_until|Valid\s+Until|有效期至)(?:\*\*|__)?\s*[:：=]\s*(?:\*\*|__)?`?(\d{4}-\d{2}-\d{2})`?/i);
+      const obsMatch = text.match(/(?:Observation\s+Date|observation_date|观测日期)(?:\*\*|__)?\s*[:：=]\s*(?:\*\*|__)?`?(\d{4}-\d{2}-\d{2})`?/i);
+      const ttlDays = typeof config?.ttlDays === "number" && config.ttlDays > 0 ? config.ttlDays : 30;
+      const vuMs = vuMatch ? parseStrictIsoUtcMs(vuMatch[1]) : obsMatch ? parseStrictIsoUtcMs(obsMatch[1]) + ttlDays * 86400000 : null;
+      if (vuMs !== null && asOfMs > vuMs) {
+        const expIso = new Date(vuMs).toISOString().slice(0, 10);
+        warnings.push(
+          `PLAN_STALE_REVERIFY: as-of date ${options.asOf} exceeds plan valid_until ${expIso}; run pre-launch Mode-2 assumption re-verification before spend.`
+        );
+      }
+    }
   }
 
   const out = {
@@ -2953,6 +3056,7 @@ export function parseCliArgs(argv) {
   let planSha256 = null;
   let minRounds = null;
   let handoffPath = null;
+  let asOf = null;
   let help = false;
   let endOfOptions = false;
 
@@ -3075,6 +3179,15 @@ export function parseCliArgs(argv) {
       handoffPath = takeEqValue(a, "--from-bundle=");
       continue;
     }
+    if (!endOfOptions && a === "--as-of") {
+      asOf = takeValue("--as-of", i);
+      i++;
+      continue;
+    }
+    if (!endOfOptions && a.startsWith("--as-of=")) {
+      asOf = takeEqValue(a, "--as-of=");
+      continue;
+    }
     if (!endOfOptions && a.startsWith("-")) {
       throw new Error(`Unknown flag: ${a}`);
     }
@@ -3102,6 +3215,7 @@ export function parseCliArgs(argv) {
     planSha256,
     minRounds,
     handoffPath,
+    asOf,
   };
 }
 
@@ -3187,6 +3301,7 @@ function main() {
     planSha256: parsed.planSha256,
     minRounds: parsed.minRounds,
     handoffPath: parsed.handoffPath ? resolve(parsed.handoffPath) : null,
+    asOf: parsed.asOf,
   });
   console.log(JSON.stringify(result, null, 2));
   process.exit(result.ok ? 0 : 1);

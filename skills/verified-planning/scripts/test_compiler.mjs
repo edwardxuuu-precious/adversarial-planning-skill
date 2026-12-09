@@ -819,8 +819,93 @@ try {
   assert.ok(aliasMd.includes("weight_lb"), "Must render b.parameter alias");
   assert.ok(aliasMd.includes("Supplier PDF quote SHA-256"), "Must render pc.evidence_needed alias");
   assert.ok(aliasMd.includes("ad_spend_pct"), "Must render nc.condition alias");
+
+  // 12. Wave 7.2 regressions (P02-01/03/04, E-08..11, B-03/04, compact master-plan + --format verbose)
+  // P02-01: claim using evidence_links[] (without evidence_ids[]) resolves EV pointer & observed_at
+  const bEvLinks = join(tmpRoot, "b-evlinks");
+  const oEvLinks = join(tmpRoot, "o-evlinks");
+  const hpEvLinks = makeFixtureBundle(bEvLinks, {
+    claims: [
+      { id: "CLM-EL1", statement: "USPS rate verified from primary schedule.", epistemic_state: "observed_fact", evidence_links: [{ evidence_id: "EV-001", relation: "supports" }] },
+    ],
+  });
+  const rEvLinks = compileHandoffBundle(hpEvLinks, oEvLinks);
+  assert.equal(rEvLinks.ok, true, `P02-01 evidence_links compile failed: ${JSON.stringify(rEvLinks.errors)}`);
+  const evLinksMd = readFileSync(join(oEvLinks, "master-plan.md"), "utf8");
+  assert.ok(evLinksMd.includes("[EV-001]"), "P02-01 must resolve [EV-001] from evidence_links[]");
+  assert.ok(evLinksMd.includes("**valid_until**:"), "B-04 compact master-plan must emit valid_until");
+  assert.ok(evLinksMd.includes("T0 Probe"), "B-05 compact master-plan must include T0->T3 tranche ladder");
+
+  // P02-03: reopen_triggers.v1 optional unlocks_path_id / target_precondition_id validated & rendered
+  const bRt2 = join(tmpRoot, "b-rt2");
+  const oRt2 = join(tmpRoot, "o-rt2");
+  const hpRt2 = makeFixtureBundle(bRt2);
+  writeFileSync(
+    join(bRt2, "reopen_triggers.json"),
+    JSON.stringify({
+      schema_version: "reopen_triggers.v1",
+      anchor_sha256: ANCHOR_SHA,
+      triggers: [
+        { trigger_id: "RT-U01", direction: "precondition_unlocked", source_claim_ids: ["CLM-001"], metric: "fob_usd", operator: "<=", threshold: 4.2, blast_radius_level: "L2_module", unlocks_path_id: "P1", target_precondition_id: "PC-01" },
+      ],
+    }),
+    "utf8"
+  );
+  const rRt2 = compileHandoffBundle(hpRt2, oRt2);
+  assert.equal(rRt2.ok, true, `P02-03 compile failed: ${JSON.stringify(rRt2.errors)}`);
+  assert.ok(readFileSync(join(oRt2, "execution-kit.md"), "utf8").includes("P1 → PC-01"), "P02-03 must render unlocks_path_id -> target_precondition_id");
+
+  // P02-04: non-canonical waived_by_human rejected
+  const hpBadWaive = makeFixtureBundle(join(tmpRoot, "b-bad-waive"), {
+    verdictPatch: { status: "viable_now" },
+    handoff: {
+      condition_envelope: {
+        ...validEnvBase(),
+        viability_state: "viable_now",
+        baseline_gap: { metric_value: 20, unit: "%", gap_to_target: 5 },
+        preconditions: [{ id: "PC-1", gate: "must_hold_before_spend", requirement: "Signed quote", status: "waived_by_human" }],
+      },
+    },
+  });
+  assert.equal(validateHandoffBundle(hpBadWaive).ok, false, "P02-04 must reject waived_by_human");
+
+  // E-08: ZWSP / bidi override stripped before findNakedVeto
+  const hpZwsp = makeFixtureBundle(join(tmpRoot, "b-zwsp"), {
+    verdictPatch: { status: "viable_now", summary: "该项目不\u200b可行，建议放\u202e弃" },
+    handoff: {
+      condition_envelope: {
+        envelope_scope: "commercial_viability",
+        viability_state: "viable_now",
+        baseline_gap: { metric_value: 20, unit: "%", gap_to_target: 5 },
+        preconditions: [{ id: "PC-1", gate: "must_hold_before_spend", requirement: "Signed quote", status: "met" }],
+        sufficient_unlock_paths: [],
+      },
+    },
+  });
+  assert.ok(validateHandoffBundle(hpZwsp).errors.some((e) => e.includes("ERR_NAKED_VETO")), "E-08 ZWSP/bidi naked veto must be caught");
+
+  // E-09, E-10, E-11, B-03, B-04 via validatePlanContent
+  const rZwspDraft = validatePlanContent("> **DRAFT\u200B / UNVERIFIED**: rough brainstorm\n\n- T1: check\n" + "x".repeat(240), "lite");
+  assert.equal(rZwspDraft.warnings.some((w) => w.includes("LITE_NO_L1")), false, "E-09 ZWSP inside DRAFT banner must still be recognized");
+
+  const rEmptyTbl = validatePlanContent(evLinksMd + "\n### Phase 2 · Extra\n| ID | Action | Owner | Acceptance Criteria |\n| :--- | :--- | :--- | :--- |\n", "deep");
+  assert.ok(rEmptyTbl.warnings.some((w) => w.includes("EMPTY_TASK_TABLE")), "E-10 empty task table must emit warning");
+
+  const rMixedBadDate = validatePlanContent(evLinksMd.replace("| **L1** |", "| **L1** | 2026-02-30 typo alongside "), "deep");
+  assert.ok(rMixedBadDate.errors.some((e) => e.includes("DEEP_L1_INVALID_DATE")), "E-11 invalid calendar date mixed with valid date must fail Deep L1");
+
+  const rLowN = validatePlanContent(evLinksMd.replace(/n\s*>=\s*\d+/g, "n >= 5"), "deep");
+  assert.ok(rLowN.warnings.some((w) => w.includes("LOW_SAMPLE_SIZE_DIRECTIONAL")), "B-03 n<20 in Section E must emit LOW_SAMPLE_SIZE_DIRECTIONAL");
+
+  const rStale = validatePlanContent(evLinksMd, "deep", { asOf: "2099-01-01" });
+  assert.ok(rStale.warnings.some((w) => w.includes("PLAN_STALE_REVERIFY")), "B-04 --as-of past valid_until must emit PLAN_STALE_REVERIFY");
+
+  // Verbose format opt-in via CLI
+  const oVerb = join(tmpRoot, "o-verb");
+  assert.equal(spawnSync(process.execPath, [COMPILER_PATH, "--from-bundle", hp1, "--out", oVerb, "--format", "verbose"], { encoding: "utf8" }).status, 0);
+  assert.ok(Buffer.byteLength(readFileSync(join(oVerb, "master-plan.md"), "utf8"), "utf8") > Buffer.byteLength(readFileSync(join(o1, "master-plan.md"), "utf8"), "utf8"), "--format verbose must be larger than compact default");
 } finally {
   rmSync(tmpRoot, { recursive: true, force: true });
 }
 
-console.log("ALL 12 compile_handoff.mjs & epistemic-contract.v2.1 parity suites PASSED.");
+console.log("ALL 13 compile_handoff.mjs & epistemic-contract.v2.1 parity suites PASSED.");

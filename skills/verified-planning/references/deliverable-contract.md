@@ -37,7 +37,7 @@ The final SSOT Markdown document (`Standard` and `Deep`) must include the **Gove
 ### Governance Metadata Header (`Standard` & `Deep`, 4 compact lines above Section A)
 ```markdown
 > **Tier & Escalation**: Deep (escalated from Standard at Stage 3 Round 1 due to <reason>) | **Isolation**: subagent (or partial_fallback / sequential_fallback)
-> **Observation Date**: YYYY-MM-DD | **Canonical SSOT**: `<relative-path>` (supersedes: `<legacy-files-or-none>`)
+> **Observation Date**: YYYY-MM-DD | **valid_until**: YYYY-MM-DD *(default +30d for volatile external plans; +90d internal)* | **Canonical SSOT**: `<relative-path>` (supersedes: `<legacy-files-or-none>`)
 > **Resolved Gate 2 Decisions**: <1-line summary of approved forks / non-goals>
 > **Tracker Sync**: synced (YYYY-MM-DD, board: `<boardId>`) | not_bound | deferred (YYYY-MM-DD, board: `<boardId>` — pending: `<task IDs/keywords & ops>`)
 ```
@@ -61,10 +61,13 @@ One structured Markdown table with **distinct Stage/阶段 and Gate/门禁 colum
 
 ### Section D · Rolling Phased Task List
 - **Rolling horizon rule**: detail **Phase 0 and Phase 1** to executable granularity; keep distant phases as coarse milestones tied to upstream evidence gates.
+- **Lead-time predecessors & calendar blackouts**: every irreversible Phase 1 commitment must name its blocking long-lead predecessor(s) (e.g., legal/IP clearance, account warm-up, supplier qualification) and check next-90-day calendar blackouts (holiday shutdowns, release freezes, seasonal limits, statutory filing deadlines; note `N/A — internal` if none).
+- **Generic External Go-Live Readiness Gate** *(conditional on `Deep` external/commercial/production launches — domain adapters populate concrete items via `kit_sections.ops_readiness`)*: confirm status before Phase 1 activation across 6 slots: **(1) Identity / Trust proof** (new-entity credibility), **(2) Billing / Payment underwriting & fallback**, **(3) Dispute / Refund / Incident recovery SOP**, **(4) Liability insurance & IP clearance**, **(5) Regulatory / Privacy / Tax / Standard IDs**, **(6) Supply / Fulfillment / Infra continuity**.
+- **Gated Resource-Tranche Release Ladder (`T0→T3`) & Sunk-Cost Exit Switch**: stage capital/effort across `T0 Probe` (cheap reversible) → `T1 Bounded Pilot` (capped live cohort) → `T2 Expand / Replenish` (requires prior `validated_outcome` receipt) → `T3 Scale`, recording per-tranche max exposure and cumulative loss cap. Before advancing `T1→T2` or `T2→T3`, apply the **sunk-cost reset question**: *"Ignoring capital already spent, does marginal next-tranche EV clear target?"* — if no, hold/pivot rather than doubling down.
 - **Task table structure (`Standard` & `Deep`)**: every task table is validated individually by `validate_plan.mjs` and requires `>= 4` distinct columns covering **ID** (`P0-1`, `#1`, `T1`, `A1`, `S1-1`, `1.1`), **Action/Deliverable**, **Ownership** (`Owner`/`Agent`/`分工`), and **Observable Acceptance Criteria (DoD)** (`验收/核验/DoD/Acceptance/Verification`), plus **Value/Risk & Dependencies** (as a 5th column or merged with Action) and **Stop / Pivot / Unlock / Rollback Rules** (either as a dedicated `Stop/Pivot/Unlock/止损/转向/回滚` column or explicit inline markers inside task rows — never hollow acceptance cells like `已完成`, `确保正常上线`, `done.`). When tracking execution or Mode 2 changes in-table, add a `Status` (or `Task Status` / `状态`) column and preserve original Owner & observable/closure DoD.
 
 ### Section E · L4 Causal Verification & Decision Table (`Standard` & `Deep`)
-Dedicated table (`>= 1` non-stub data row) or H2–H4 verification section containing explicit **Adopt / Unlock** (`采纳/保留/放量/解锁`), **Iterate** (`迭代/调整/调优`), and **Pause / Pivot / Unlock Trigger (or Reject / Kill)** (`暂停/暂存/转向/条件解锁/淘汰/止损`) numeric thresholds:
+Dedicated table (`>= 1` non-stub data row) or H2–H4 verification section containing explicit **Adopt / Unlock** (`采纳/保留/放量/解锁`), **Iterate** (`迭代/调整/调优`), and **Pause / Pivot / Unlock Trigger (or Reject / Kill)** (`暂停/暂存/转向/条件解锁/淘汰/止损`) numeric thresholds. **Statistical-power floor**: treat `n < 20` or `< 3` positive events as `directional_smoke_only` (justifies a follow-up probe, **not** irreversible pilot/scale tranche release; `validate_plan.mjs --tier deep` emits `LOW_SAMPLE_SIZE_DIRECTIONAL` when `n < 20` unless tagged `qualitative_gate`, `signed_contract`, or `deterministic_check`).
 `| Hypothesis / Unlock Gate | Observation Window | Primary Metric + Baseline/Control Method | Adopt / Unlock Threshold | Iterate Condition | Pause / Pivot / Unlock Trigger |`
 
 ## 4. Optional Process Audit Trail (`planning-trace.jsonl`)

@@ -67,7 +67,7 @@ Input (stripped inline): project root, live target(s), hard operational constrai
 Attack along 4 axes using direct read-only inspection/probes:
 1. Reality mismatch: Does the actual repo, config, live site, or dataset already contradict an assumed starting state, or hide an urgent unaddressed leak/bug?
 2. Prerequisite & access break: Does a module depend on missing credentials, ungranted permissions, unavailable APIs/MCPs, or uncollected data?
-3. Module sequencing flaw: Does an upstream/downstream module dependency invert required execution order?
+3. Module sequencing & calendar flaw: Does an upstream/downstream dependency invert required order (putting irreversible spend before long-lead gates), or collide with a next-90-day blackout (holiday shutdown, freeze window, statutory filing deadline)?
 4. Hidden blast radius: What untouched system, page, schema, control group, or workflow will break if a proposed module ships as conceived?
 
 Return ONLY challenges proven by an inspected file path/line, command output, or dependency contradiction — including concrete `breaks_when` + `what_would_make_it_work` (prerequisite/probe that resolves it):
@@ -93,7 +93,7 @@ Return ONLY concrete challenges backed by explicit tradeoff math, dependency log
 ### Stage 4 Mini-Pass: Post-Expansion Task & Acceptance Audit (After Gate 2 Sign-Off)
 After expanding Phase 0–1 concrete tasks and SOP gates in Stage 4 (**mandatory on `Deep`**, recommended on `Standard`), pass ONLY the expanded task tables + SOP table to a read-only `reality_feasibility_breaker` (or run the labeled `sequential_fallback` pass if subagents are unavailable) to verify:
 1. Unverifiable or gameable acceptance criteria (no real command/file/metric check);
-2. Task ordering or hidden dependency inversions inside Phase 0–1;
+2. Task ordering, hidden dependency inversions (long-lead predecessors before irreversible commitments), or next-90-day calendar blackouts inside Phase 0–1;
 3. Missing Stop/Fallback rules on risky or irreversible actions;
 4. Distant-phase over-specification (fabricated granular tasks >1 phase out).
 

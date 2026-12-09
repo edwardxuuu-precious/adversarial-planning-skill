@@ -17,12 +17,27 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, statSy
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  getClaimEvidenceIds,
   loadVendoredContract,
   normalizeMatrixStatus,
   normalizeVerdictStatus,
   validateHandoffBundle,
   validatePlanContent,
 } from "./validate_plan.mjs";
+
+function addDaysIso(isoDate, days = 30) {
+  const m = String(isoDate || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return isoDate;
+  const ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) + days * 86400000;
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+function capDrawerRows(rows, label, maxRows, compact) {
+  if (!compact || rows.length <= maxRows) return rows;
+  const kept = rows.slice(0, maxRows).map((r) => (r.length > 210 ? r.slice(0, 207) + "..." : r));
+  kept.push(`| **${label}** | *(+${rows.length - maxRows} more rows in JSONL snapshot; use \`--format verbose\` to inline all)* |`);
+  return kept;
+}
 
 const KILLED_STATUSES = new Set(["hard_prohibited", "retired_by_human"]);
 const UNLOCK_STATUSES = new Set(["viable_via_unlock"]);
@@ -78,7 +93,7 @@ export function projectDrawers(claims, evidence, l3BannedTokens = [], fallbackDa
     const cid = c.id || "CLM-?";
     const stmt = escapePipe(c.statement || "(empty claim)");
     const st = c.epistemic_state || "unknown";
-    const evIds = Array.isArray(c.evidence_ids) ? c.evidence_ids : [];
+    const evIds = getClaimEvidenceIds(c);
     const linkedEv = evIds.map((id) => evById.get(id)).filter(Boolean);
     const accessible = linkedEv.filter((e) => e.access_status === "read" || e.access_status === "partial");
     const firstDate = accessible.find((e) => /^\d{4}-\d{2}-\d{2}$/.test(String(e.observed_at || "")))?.observed_at || fallbackDate;
@@ -341,7 +356,7 @@ function buildKilledMasterPlan({ handoff, counters, drawers, obsDate, linkedFile
   return lines.join("\n");
 }
 
-function buildConditionalUnlockMasterPlan({ handoff, counters, drawers, obsDate, linkedFiles, reopenTriggers, canonicalVerdict }) {
+function buildConditionalUnlockMasterPlan({ handoff, counters, drawers, obsDate, linkedFiles, reopenTriggers, canonicalVerdict, format = "compact" }) {
   const verdict = handoff.stage_a_verdict || {};
   const anchor = handoff.anchor_contract || {};
   const sel = handoff.selected_hypothesis || {};
@@ -482,6 +497,131 @@ function buildConditionalUnlockMasterPlan({ handoff, counters, drawers, obsDate,
 
   const triggerCount = Array.isArray(reopenTriggers?.triggers) ? reopenTriggers.triggers.length : 0;
   const legacyNote = verdict.status && verdict.status !== canonicalVerdict ? ` [legacy: \`${verdict.status}\`]` : "";
+  const validUntil = addDaysIso(obsDate, 30);
+  const compact = format !== "verbose";
+
+  if (compact) {
+    const cL1 = capDrawerRows(l1Rows, "L1", 2, true);
+    const cL2 = capDrawerRows(l2Rows, "L2", 1, true);
+    const cL4 = capDrawerRows(l4Rows, "L4", 1, true);
+    const cP0 = pcs.slice(0, 2).map((pc, i) => ({
+      id: `P0-${i + 1}`,
+      action: `Verify \`${escapePipe(pc.id || `PC-0${i + 1}`)}\` (${escapePipe(pc.status || "unmet")}): ${escapePipe(pc.requirement || pc.statement || pc.condition || "precondition")}`,
+      owner: "Owner",
+      dod: escapePipe(pc.verifiable_check || pc.verification_check || pc.evidence_needed || "SHA-256 receipt"),
+      stop: "Keep P1 locked if unmet",
+    }));
+    if (unlockPaths.length > 0) {
+      const p0 = unlockPaths[0];
+      cP0.push({ id: `P0-${cP0.length + 1}`, action: `Run ${escapePipe(p0.path_id || "P1")} probe: ${escapePipe(formatProbeCompact(p0.first_unlock_probe))}`, owner: "Owner", dod: "Probe JSON w/ n & SHA-256", stop: "Pivot path if stop fires" });
+    }
+    cP0.push({ id: `P0-${cP0.length + 1}`, action: "Gate L3-A sign-off before Phase 1", owner: "Owner", dod: "Written sign-off `met`", stop: "HARD-LOCKED until signed" });
+    const cLines = [
+      `> **Status: Conditional — Unlock Required** (${obsDate}, \`${canonicalVerdict}\`${legacyNote}; **[BASELINE DEFICIT — DO NOT SCALE DIRECTLY]**: ${escapePipe(deficitStr)} — scale spend **HARD-LOCKED**).`,
+      `# ${escapePipe(title)} — Unlock Blueprint`,
+      `> **Tier**: Deep (\`${escapePipe(channel)}\`, \`${escapePipe(normalizeMatrixStatus(sel.matrix_status || "viable_via_unlock"))}\`) | subagent (${counters.distinct_workers} subagents, ${counters.total_adversarial_logged} adversarial challenges, ${counters.fatal_count} fatal findings) | **Observation Date**: ${obsDate} | **valid_until**: ${validUntil} | **Canonical SSOT**: \`master-plan.md\` | **anchor_sha256**: \`${anchor.anchor_sha256}\` | **Gate 2**: \`${escapePipe(targetStr)}\` | **${credited} / ${target}** CSUs (**${banked}** banked for Mode-2) | **Tracker Sync**: not_bound | ${linkedFiles.map((f) => `[${f}](./${f})`).join(" ")}`,
+      "## Section A · Ledger",
+      "| Level | Fact / Date / Source |",
+      "| :--- | :--- |",
+      ...cL1,
+      ...cL2,
+      ...l3Rows,
+      ...cL4,
+      ...contestedRows,
+      ...(mus && typeof mus === "object"
+        ? [
+            ...(contradictionText ? [`- **Contradiction Proof**: \`${escapePipe(contradictionText)}\``] : []),
+            ...(Array.isArray(mus.evidence_ids) && mus.evidence_ids.length > 0
+              ? [`- **Supporting Evidence**: ${mus.evidence_ids.map((x) => `\`${escapePipe(x)}\``).join(", ")}`]
+              : []),
+          ]
+        : []),
+      "## Section B · Envelope Framework",
+      "### B.1.1 边界条件",
+      "| ID | Param | Valid | Breaks |",
+      "| :--- | :--- | :--- | :--- |",
+      ...bcs.slice(0, 4).map((b, i) =>
+        typeof b === "string"
+          ? `| BC-0${i + 1} | — | Rule | ${escapePipe(b)} |`
+          : `| ${escapePipe(b.id || `BC-0${i + 1}`)} | ${escapePipe(b.param || b.parameter || b.metric || b.name || "-")} | ${escapePipe(b.valid_when || "-")} | ${escapePipe(b.breaks_when || "-")} |`
+      ),
+      "### B.1.2 前置条件",
+      "| ID | Requirement | Status | Check |",
+      "| :--- | :--- | :--- | :--- |",
+      ...pcs.slice(0, 4).map((pc, i) =>
+        `| ${escapePipe(pc.id || `PC-0${i + 1}`)} | ${escapePipe(pc.requirement || pc.statement || pc.condition || "-")} | ${escapePipe(pc.status || "unmet")} | ${escapePipe(pc.verifiable_check || pc.verification_check || pc.evidence_needed || "SHA-256 receipt")} |`
+      ),
+      "### B.1.3 必要条件",
+      "| ID | Scope | Metric | Base -> Target |",
+      "| :--- | :--- | :--- | :--- |",
+      ...ncs.slice(0, 4).map((nc, i) => {
+        const u = String(nc.unit || "").trim();
+        const uSuf = !u ? "" : u === "%" ? "%" : ` ${u}`;
+        const bt = nc.target !== undefined ? `${nc.baseline ?? "?"} -> ${nc.op || ""} ${nc.target}${uSuf}` : escapePipe(nc.requirement || "-");
+        return `| ${escapePipe(nc.id || `NC-0${i + 1}`)} | ${escapePipe(nc.scope || channel)} | ${escapePipe(nc.metric || nc.condition || nc.lever || nc.param || "-")} | ${escapePipe(bt)} |`;
+      }),
+      "### B.2 Unlock Paths",
+      ...(unlockPaths.length > 0
+        ? [
+            "| Path | Tier | Levers (AND) | Profit | Cost/d | c_hard | Probe |",
+            "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+            ...unlockPaths.slice(0, 3).map((p, idx) => {
+              const pid = p.path_id || `P${idx + 1}`;
+              const ptitle = p.title || p.label || pid;
+              const clauses = Array.isArray(p.clauses) ? p.clauses : Array.isArray(p.conditions) ? p.conditions : [];
+              const peq = p.profit_equation ?? p.post_unlock_profit;
+              const profitStr = typeof peq === "string"
+                ? peq
+                : peq && typeof peq === "object"
+                  ? `${peq.net_margin_pct != null ? `${peq.net_margin_pct}%` : ""}${peq.unit_profit_usd != null ? ` (${fmtUsd(peq.unit_profit_usd, 2)})` : ""}${peq.monthly_profit_usd != null ? ` (${fmtUsd(peq.monthly_profit_usd)}/mo)` : ""}`.trim() || JSON.stringify(peq)
+                  : "receipt";
+              const ct = `${p.est_unlock_cost_usd != null ? fmtUsd(p.est_unlock_cost_usd) : "?"}/${p.est_unlock_days != null ? `${p.est_unlock_days}d` : "?"}`;
+              const chIds = Array.isArray(p.violated_c_hard_ids) ? p.violated_c_hard_ids : Array.isArray(p.relaxed_c_hard_ids) ? p.relaxed_c_hard_ids : [];
+              return `| **${escapePipe(pid)}** · ${escapePipe(ptitle)} | \`${escapePipe(p.difficulty_tier || "L2_structural")}\` | ${escapePipe(clauses.map(formatClauseCompact).join(" AND ") || "—")} | ${escapePipe(profitStr)} | ${escapePipe(ct)} | ${p.requires_c_hard_relaxation ? escapePipe(chIds.join(",") || "Yes") : "No"} | ${escapePipe(formatProbeCompact(p.first_unlock_probe))} |`;
+            }),
+          ]
+        : []),
+      ...(rawRelaxations.length > 0
+        ? [
+            "### Ranked Minimal Relaxations",
+            "| Rank | Constraint | Delta | Note |",
+            "| :--- | :--- | :--- | :--- |",
+            ...rawRelaxations.slice(0, 4).map((r, idx) => {
+              const row = formatRelaxationRow(r);
+              return `| #${idx + 1} | ${escapePipe(row.constraint)} | ${escapePipe(row.delta)} | ${escapePipe(row.note)} |`;
+            }),
+          ]
+        : unlockPaths.length === 0
+          ? ["| Path | Tier | Levers | Profit |", "| :--- | :--- | :--- | :--- |", "| **P1** | `L3_resource_leap` | Run `solve_profit_envelope` | Pending |"]
+          : []),
+      "## Section C · SOP",
+      "| Stage | Actions | Gate | Owner |",
+      "| :--- | :--- | :--- | :--- |",
+      "| S0 Lock | Pin anchor, deficit, `L3` | `validate_plan.mjs --tier deep --sweep-l3` exit 0 | Agent |",
+      "| S1 Probe | Run `first_unlock_probe` + 6 ops gates | `L1` receipt + SHA-256 | Owner |",
+      `| S2 Go-Live | **[LOCKED]** Mode 2B (${triggerCount} trig) → Rung-1 | Owner sign-off + n met | Owner |`,
+      "## Section D · Tasks (`T0→T3`)",
+      "### Phase 0 · Unlock Probes (`T0`)",
+      "| ID | Action | Owner | Acceptance (DoD) | Stop / Pivot / Unlock |",
+      "| :--- | :--- | :--- | :--- | :--- |",
+      ...cP0.map((t) => `| **${t.id}** | ${t.action} | ${t.owner} | ${t.dod} | ${t.stop} |`),
+      "### Phase 1 · Go-Live (`[LOCKED]`)",
+      "| ID | Action | Owner | Acceptance (DoD) | Stop / Pivot / Unlock |",
+      "| :--- | :--- | :--- | :--- | :--- |",
+      `| **P1-1** | **[LOCKED]** Launch Rung-1 POC (\`T1\`) post-2B | Owner | \`status=met\` + HTTP 200 (or >=30 targets) | Halt on policy warn |`,
+      `| **P1-2** | **[LOCKED]** Run ${openL4[0].window_days || 14}d (n>=${openL4[0].min_sample_size || 30}) vs baseline | Agent | \`poc-readout.json\` w/ n & SHA-256 | Halt at 50% budget |`,
+      `| **P1-3** | **[LOCKED]** Log \`real_test_receipt\` or 2B Delta | Agent | JSON w/ SHA-256 & exit 0 | Pause scale; Gate L3-A |`,
+      "*Tranches*: `T0 Probe`→`T1 Pilot`[LOCKED]→`T2 Expand`(marginal-EV reset)→`T3 Scale`.",
+      "## Section E · L4 Verification",
+      "| Hypothesis | Window | Baseline | Adopt / Unlock | Iterate | Pause / Pivot / Unlock |",
+      "| :--- | :--- | :--- | :--- | :--- | :--- |",
+      ...openL4.slice(0, 2).map(
+        (h) => `| **${escapePipe(h.id || "L4-1")}**: ${escapePipe(h.statement)} | ${escapePipe(h.window_days || 14)}d (n>=${escapePipe(h.min_sample_size || 30)}) | ${escapePipe(h.baseline_or_control || "Baseline")} | ${escapePipe(h.adopt_rule)} | ${escapePipe(h.iterate_rule)} | ${escapePipe(h.reject_rule)} |`
+      ),
+      "",
+    ];
+    return cLines.join("\n");
+  }
 
   const lines = [
     `> **Status: Conditional — Unlock Required** on ${obsDate} (verdict: \`${canonicalVerdict}\`${legacyNote}; **[BASELINE DEFICIT — DO NOT SCALE DIRECTLY]**: ${escapePipe(deficitStr)} — live production/scale spend is **HARD-LOCKED** until preconditions flip \`met\`).`,
@@ -667,7 +807,7 @@ function buildConditionalUnlockMasterPlan({ handoff, counters, drawers, obsDate,
   return lines.join("\n");
 }
 
-function buildActiveMasterPlan({ handoff, counters, drawers, obsDate, linkedFiles, reopenTriggers }) {
+function buildActiveMasterPlan({ handoff, counters, drawers, obsDate, linkedFiles, reopenTriggers, format = "compact" }) {
   const verdict = handoff.stage_a_verdict || {};
   const anchor = handoff.anchor_contract || {};
   const sel = handoff.selected_hypothesis || {};
@@ -765,6 +905,72 @@ function buildActiveMasterPlan({ handoff, counters, drawers, obsDate, linkedFile
     : `> **Stage A Receipt**: status=\`${verdict.status}\` | **${credited} / ${target}** CSUs credited (${verdict.revoked_csu ?? 0} revoked, ${verdict.raw_attempts ?? credited} raw attempts, ${verdict.barriers_completed ?? 0} barriers; **${banked}** banked for Mode-2).`;
 
   const triggerCount = Array.isArray(reopenTriggers?.triggers) ? reopenTriggers.triggers.length : 0;
+  const validUntil = addDaysIso(obsDate, 30);
+
+  if (format !== "verbose") {
+    const cL1 = capDrawerRows(l1Rows, "L1", 2, true);
+    const cL2 = capDrawerRows(l2Rows, "L2", 1, true);
+    const cL4 = capDrawerRows(l4Rows, "L4", 1, true);
+    const cP0 = customTasks
+      ? p0Rows.slice(0, 3)
+      : [
+          { id: "P0-1", action: `Lock \`${escapePipe(sel.hypothesis_id || "H-001")}\`, check [unit-econ-receipt.json](./unit-econ-receipt.json) & zero \`L3\` in [execution-kit.md](./execution-kit.md)`, owner: "Agent", dod: "`validate_plan.mjs --tier deep --sweep-l3` exit 0", stop: "Halt on L3 residual or drift" },
+          { id: "P0-2", action: `Run Rung-0 quotes, 6 ops-readiness slots & 90d calendar blackout check (\`${escapePipe(channel)}\`)`, owner: "Owner", dod: ">=3 written quotes w/ SHA-256", stop: "Freeze P1 if cost >15% or blocked" },
+          { id: "P0-3", action: "Approve Rung-1 budget cap & stop rule before external spend", owner: "Owner", dod: "Written sign-off <= min_cash_usd", stop: "Hard Stop: zero spend pre-sign-off" },
+        ];
+    const cP1 = customTasks
+      ? p1Rows.slice(0, 3)
+      : [
+          { id: "P1-1", action: "Publish minimal Rung-1 POC assets w/ baseline telemetry", owner: "Owner", dod: "HTTP 200 or >=30 targets queued", stop: "Pause on policy warning/403" },
+          { id: "P1-2", action: `Run ${openL4[0].window_days || 14}d POC (n>=${openL4[0].min_sample_size || 30}) vs control baseline`, owner: "Agent", dod: "`poc-readout.json` w/ n & verdict", stop: "Halt at 50% budget if <50% floor" },
+          { id: "P1-3", action: "Record `real_test_receipt` or emit Mode-2 Delta", owner: "Agent", dod: "JSON w/ SHA-256 & exit 0", stop: "Pause scale PO; Gate L3-A if broken" },
+        ];
+    const cWall = isWall
+      ? `> **${verdict.status}**: **${credited} / ${target}** CSUs; **${banked} rounds banked for Mode-2**.`
+      : `> **Stage A**: \`${verdict.status}\` | **${credited} / ${target}** CSUs (**${banked}** banked for Mode-2).`;
+    return [
+      `# ${escapePipe(title)} — Master Plan`,
+      `> **Tier**: Deep (\`${escapePipe(channel)}\`, \`${escapePipe(sel.matrix_status || verdict.status)}\`) | subagent (${counters.distinct_workers} subagents, ${counters.total_adversarial_logged} adversarial challenges, ${counters.fatal_count} fatal findings) | **Observation Date**: ${obsDate} | **valid_until**: ${validUntil} | **Canonical SSOT**: \`master-plan.md\` | **anchor_sha256**: \`${anchor.anchor_sha256}\` | **Gate 2**: \`${escapePipe(sel.hypothesis_id || "H-001")}\` | **Tracker Sync**: not_bound | ${linkedFiles.map((f) => `[${f}](./${f})`).join(" ")}`,
+      cWall,
+      "## Section A · Ledger",
+      "| Level | Fact / Date / Source |",
+      "| :--- | :--- |",
+      ...cL1,
+      ...cL2,
+      ...l3Rows,
+      ...cL4,
+      ...contestedRows,
+      "## Section B · Framework",
+      `- **M1 Positioning**: locks \`${escapePipe(sel.hypothesis_id || "H-001")}\` (${(anchor.c_hard || []).length} \`c_hard\`) — prevents \`L3\` drift.`,
+      `- **M2 Unit Econ**: pins [unit-econ-receipt.json](./unit-econ-receipt.json) (priors \`${verdict.priors_snapshot_hash || "none"}\`); re-solve on >10–15% shift.`,
+      `- **M3 Staged POC**: Rung-0 quotes, 6 ops gates & blackouts before Rung-1 ([execution-kit.md](./execution-kit.md), ${triggerCount} trig).`,
+      `- **M4 Mode-2 Reopen**: 3-way probe (${banked} banked CSUs); pauses before live rollbacks.`,
+      "## Section C · SOP",
+      "| Stage | Actions | Gate | Owner |",
+      "| :--- | :--- | :--- | :--- |",
+      "| S0 Lock | Verify anchor, counters, zero `L3` | `validate_plan.mjs --tier deep --sweep-l3` exit 0 | Agent |",
+      "| S1 Rung-0 | Quotes, 6 ops gates, blackouts | >=3 quotes, 0 blocked red lines | Owner |",
+      "| S2 Rung-1 | Run `T1` POC vs baseline | n met; `poc-readout.json` SHA-256 | Owner |",
+      "| S3 Decide | Apply Sec E; `real_test_receipt` | Verdict logged; rollback approved | Owner |",
+      "## Section D · Tasks (`T0→T3`)",
+      "### Phase 0 · Prerequisites (`T0`)",
+      "| ID | Action | Owner | Acceptance (DoD) | Stop / Rollback |",
+      "| :--- | :--- | :--- | :--- | :--- |",
+      ...cP0.map((t) => `| **${escapePipe(t.id)}** | ${escapePipe(t.action)} | ${escapePipe(t.owner)} | ${escapePipe(t.dod)} | ${escapePipe(t.stop)} |`),
+      "### Phase 1 · Minimal POC (`T1`)",
+      "| ID | Action | Owner | Acceptance (DoD) | Stop / Rollback |",
+      "| :--- | :--- | :--- | :--- | :--- |",
+      ...cP1.map((t) => `| **${escapePipe(t.id)}** | ${escapePipe(t.action)} | ${escapePipe(t.owner)} | ${escapePipe(t.dod)} | ${escapePipe(t.stop)} |`),
+      "*Tranches*: `T0 Probe`→`T1 Pilot`→`T2 Expand`(marginal-EV reset)→`T3 Scale` (`--format verbose` for full text).",
+      "## Section E · L4 Verification",
+      "| Hypothesis | Window | Baseline | Adopt | Iterate | Reject / Kill |",
+      "| :--- | :--- | :--- | :--- | :--- | :--- |",
+      ...openL4.slice(0, 2).map(
+        (h) => `| **${escapePipe(h.id || "L4-1")}**: ${escapePipe(h.statement)} | ${escapePipe(h.window_days || 14)}d (n>=${escapePipe(h.min_sample_size || 30)}) | ${escapePipe(h.baseline_or_control || "Control baseline")} | ${escapePipe(h.adopt_rule)} | ${escapePipe(h.iterate_rule)} | ${escapePipe(h.reject_rule)} |`
+      ),
+      "",
+    ].join("\n");
+  }
 
   return [
     `# ${escapePipe(title)} — Verified Master Execution Plan`,
@@ -1051,12 +1257,12 @@ function buildExecutionKit({ handoff, counters, drawers, obsDate, isKilled, isUn
     "## 6. Mode-2 Live Reopen Triggers Summary (Bidirectional)",
     ...(Array.isArray(reopenTriggers?.triggers) && reopenTriggers.triggers.length > 0
       ? [
-          "| Trigger ID | Direction | Metric & Threshold | Min Sample / Window | Blast Radius | Banked Re-Entry Budget | Source Claims |",
-          "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
-          ...reopenTriggers.triggers.map(
-            (t) =>
-              `| \`${escapePipe(t.trigger_id)}\` | \`${escapePipe(t.direction || "conflict_breach")}\` | \`${escapePipe(t.metric)} ${escapePipe(t.operator)} ${escapePipe(t.threshold)}\` | n >= ${escapePipe(t.min_sample_size ?? "-")} / ${escapePipe(t.window_days ?? "-")}d | \`${escapePipe(t.blast_radius_level)}\` | ${escapePipe(t.pdl_reentry_budget_csu ?? 5)} CSU | ${(t.source_claim_ids || []).map((c) => `\`${escapePipe(c)}\``).join(", ")} |`
-          ),
+          "| Trigger ID | Direction | Metric & Threshold | Unlock Target | Min Sample / Window | Blast Radius | Banked Budget | Source Claims |",
+          "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+          ...reopenTriggers.triggers.map((t) => {
+            const uTarget = [t.unlocks_path_id, t.target_precondition_id].filter(Boolean).join(" → ") || "—";
+            return `| \`${escapePipe(t.trigger_id)}\` | \`${escapePipe(t.direction || "conflict_breach")}\` | \`${escapePipe(t.metric)} ${escapePipe(t.operator)} ${escapePipe(t.threshold)}\` | ${escapePipe(uTarget)} | n >= ${escapePipe(t.min_sample_size ?? "-")} / ${escapePipe(t.window_days ?? "-")}d | \`${escapePipe(t.blast_radius_level)}\` | ${escapePipe(t.pdl_reentry_budget_csu ?? 5)} CSU | ${(t.source_claim_ids || []).map((c) => `\`${escapePipe(c)}\``).join(", ")} |`;
+          }),
         ]
       : ["- No explicit `reopen_triggers.json` bound; apply standard Mode-2 3-way probe (`references/conflict-reopen.md`)."]),
     "",
@@ -1064,7 +1270,7 @@ function buildExecutionKit({ handoff, counters, drawers, obsDate, isKilled, isUn
   return lines.join("\n");
 }
 
-export function compileHandoffBundle(handoffPath, outDir, { validate = true } = {}) {
+export function compileHandoffBundle(handoffPath, outDir, { validate = true, format = "compact" } = {}) {
   const absHandoff = resolve(handoffPath);
   const absOut = resolve(outDir);
   const preCheck = validateHandoffBundle(absHandoff, "", null);
@@ -1179,8 +1385,8 @@ export function compileHandoffBundle(handoffPath, outDir, { validate = true } = 
   const masterMd = isKilled
     ? buildKilledMasterPlan({ handoff, counters: preCheck.counters, drawers, obsDate, linkedFiles, canonicalVerdict })
     : isUnlock
-      ? buildConditionalUnlockMasterPlan({ handoff, counters: preCheck.counters, drawers, obsDate, linkedFiles, reopenTriggers, canonicalVerdict })
-      : buildActiveMasterPlan({ handoff, counters: preCheck.counters, drawers, obsDate, linkedFiles, reopenTriggers });
+      ? buildConditionalUnlockMasterPlan({ handoff, counters: preCheck.counters, drawers, obsDate, linkedFiles, reopenTriggers, canonicalVerdict, format })
+      : buildActiveMasterPlan({ handoff, counters: preCheck.counters, drawers, obsDate, linkedFiles, reopenTriggers, format });
   const kitMd = buildExecutionKit({
     handoff,
     counters: preCheck.counters,
@@ -1240,6 +1446,7 @@ export function parseCompilerArgs(argv) {
   let handoffPath = null;
   let outDir = null;
   let validate = true;
+  let format = "compact";
   let help = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -1259,6 +1466,13 @@ export function parseCompilerArgs(argv) {
       outDir = a.slice("--out=".length);
     } else if (a === "--no-validate") {
       validate = false;
+    } else if (a === "--format") {
+      if (i + 1 >= argv.length) throw new Error("Missing value after --format");
+      format = argv[++i];
+      if (format !== "compact" && format !== "verbose") throw new Error(`Invalid --format "${format}" (expected compact|verbose)`);
+    } else if (a.startsWith("--format=")) {
+      format = a.slice("--format=".length);
+      if (format !== "compact" && format !== "verbose") throw new Error(`Invalid --format "${format}" (expected compact|verbose)`);
     } else if (a.startsWith("-")) {
       throw new Error(`Unknown flag: ${a}`);
     } else if (!handoffPath) {
@@ -1267,7 +1481,7 @@ export function parseCompilerArgs(argv) {
       throw new Error(`Unexpected extra positional argument: ${a}`);
     }
   }
-  return { help, handoffPath, outDir, validate };
+  return { help, handoffPath, outDir, validate, format };
 }
 
 function main() {
@@ -1286,7 +1500,7 @@ function main() {
     console.error("Error: both --from-bundle <handoff.json> and --out <dir> are required.");
     process.exit(2);
   }
-  const result = compileHandoffBundle(parsed.handoffPath, parsed.outDir, { validate: parsed.validate });
+  const result = compileHandoffBundle(parsed.handoffPath, parsed.outDir, { validate: parsed.validate, format: parsed.format });
   console.log(JSON.stringify(result, null, 2));
   process.exit(result.ok ? 0 : 1);
 }

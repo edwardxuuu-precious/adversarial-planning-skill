@@ -1,6 +1,6 @@
 # Mid-Flight Execution Conflict & Surgical Reopen Protocol
 
-Read this file in full whenever **Mode 2 (Update / Conflict Reopen)** or **Mode 2B (Positive Precondition Unlock)** is triggered — i.e., during execution, a newly observed fact, owner clarification, policy change, live probe, quote, certification, or milestone metric either **contradicts** (`conflict_breach`) an active plan OR **satisfies** (`precondition_unlocked`) a previously unmet precondition on a locked `Status: Conditional — Unlock Required` blueprint.
+Read this file in full whenever **Mode 2 (Update / Conflict Reopen)**, **pre-launch staleness re-verification** (when execution starts past `valid_until` / `Observation Date + 30d`), or **Mode 2B (Positive Precondition Unlock)** is triggered — i.e., during execution, a newly observed fact, owner clarification, policy change, live probe, quote, certification, or milestone metric either **contradicts** (`conflict_breach`) an active plan OR **satisfies** (`precondition_unlocked`) a previously unmet precondition on a locked `Status: Conditional — Unlock Required` blueprint.
 
 Cross-references: [adversarial-panel.md](adversarial-panel.md) (isolated critic & `sequential_fallback` rules) · [deliverable-contract.md](deliverable-contract.md) (Governance Metadata, YAML-safe `Superseded` banners, Forced-Lite non-mutation boundaries, `Tracker Sync: deferred`).
 
@@ -52,6 +52,7 @@ Reconcile **every applicable surface that exists** (never fabricate missing file
 3. **Honest Accounting of Prior-Completed Work & Live-Rollback Hard Stop**:
    - Never silently erase completed tasks. Record them in a `Status` (or `Task Status` / `状态`) column, an inline Action prefix, or a dedicated `Prior Completed Tasks` / `Change Log` table/bullet block (preserving original Owner & observable DoD, or using explicit closure DoD such as `Skipped per L3 (YYYY-MM-DD): verified removed from scope` so `validate_plan.mjs` stays green).
    - Assign one of four explicit dispositions to every completed item under the old premise: `kept as-is` | `adjusted` | `rollback pending approval (scheduled as <Task ID>)` | `rolled back` *(used ONLY after verified execution)*.
+   - **Sunk-cost reset (Level 2 & 3)**: evaluate every continuation/pivot on *marginal* remaining exposure vs target outcome — never justify releasing the next tranche solely to recoup already-spent effort or capital.
    - **Live-Rollback Approval Gate (Hard Stop)**: Mode 2 updates plan/SSOT/workspace docs and schedules rollback tasks in Section D, but **MUST pause for explicit human approval** (`ask_question` / Codex & Claude Code numbered choices + wait) before executing ANY live, production, external-platform, or irreversible rollback/write.
 
 ---

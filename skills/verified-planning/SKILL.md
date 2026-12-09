@@ -1,8 +1,8 @@
 ---
 name: verified-planning
-description: Build or surgically re-baseline adversarially verified frameworks, roadmaps, SOPs, and rolling task lists via four-track search, isolated red-teaming, and code-enforced validation. Use when creating/consolidating plans or resolving mid-flight plan conflicts. Skip for 0->1 discovery, one-off lookups, coding/bugfixes, interface sketches, or ongoing execution.
+description: Build/re-baseline verified frameworks, roadmaps, SOPs, rolling task lists (执行方案/行动计划/重开). Excludes: discovery, coding.
 license: MIT
-compatibility: Requires Node.js >=18 (zero external dependencies). Works with Antigravity, OpenAI Codex, and Claude Code.
+compatibility: Node.js >=18, zero deps.
 metadata:
   author: edwardxuuu-precious
   version: "1.7.0"
@@ -10,51 +10,38 @@ metadata:
 
 # Verified Planning
 
-Turn a project goal into an adversarially verified single-source-of-truth (SSOT) framework, SOP, and rolling task list — or surgically re-baseline an active plan when execution hits conflicting facts.
+Turn goals into verified SSOT frameworks, SOPs & rolling task lists, or surgically re-baseline on conflicts/unlocks. `<skill>` = this folder. Floor `E1–E5`: [search-and-evidence.md](references/search-and-evidence.md). Optional `.verified-planning.json` & tracker sync.
 
-**Runtime anchor:** `<skill>` = folder containing this `SKILL.md` (Antigravity/Codex/Claude install dir). Self-contained evidence floor (`E1–E5` in [references/search-and-evidence.md](references/search-and-evidence.md)). Optional `.verified-planning.json` repo config and optional tracker sync (`idea-canvas`, GitHub Issues, Linear).
+## 1. Boundaries
 
-## 1. Activation & Boundaries
+- **Trigger**: `scripts/hook.mjs` (`VERIFIED_PLANNING_HOOK=off`), `$verified-planning`, or implicit match.
+- **IN**: frameworks, roadmaps, SOPs, task lists, merging plans (**Mode 1**); conflicts / stale plans (**Mode 2**); cleared preconditions (**Mode 2B**).
+- **OUT**: discovery (`product-discovery-loop`), selection (`meta-dtc-selector`), lookups (`research`), bugfixes, sketches, exec loops, SEO 301 maps, tickets, lifestyle plans, translation.
+- **Compiler (`--from-bundle`)**: `execution_handoff.v1.json` (zero SQLite, v2.1) → `master-plan.md`, `execution-kit.md`, `unit-econ-receipt.json` (`viable_via_unlock` → `Conditional — Unlock Required`; `Terminated` only for `hard_prohibited`/`retired_by_human`). Ref: [bundle-compiler.md](references/bundle-compiler.md). Examples: [examples-and-antipatterns.md](references/examples-and-antipatterns.md).
 
-- **Channels**: (1) Automatic Hook (`hooks.json` `PreInvocation` on Antigravity; `$CODEX_HOME/hooks.json` `UserPromptSubmit` on Codex; `~/.claude/settings.json` `UserPromptSubmit` on Claude Code via `scripts/hook.mjs`; disable with `VERIFIED_PLANNING_HOOK=off`); (2) explicit `$verified-planning` / `/verified-planning`; (3) implicit discovery.
-- **Route IN**: creating/overhauling a framework, roadmap, SOP, or phased task list (**Mode 1**); consolidating competing plans (**Mode 1**); resolving new facts/policy changes contradicting an active plan (**Mode 2**).
-- **Route OUT (never hijack)**: 0→1 discovery (`product-discovery-loop`); one-off lookups (`research`); bug fixes (`poteto-mode`); interface sketches (`architect`); multi-PR loops (`figure-it-out`); ongoing plan execution (`project-iteration-loop` / `orchestrate-projects`); ticket export (`to-tickets`); trivial Q&A, translation, or git ops.
-- **Handoff Compiler (`--from-bundle`)**: compiles plain-text `execution_handoff.v1.json` (`epistemic-contract.v2` v2.1.0, zero SQLite) into `master-plan.md`, `execution-kit.md`, `unit-econ-receipt.json` across 4 modes — `viable_via_unlock` (`infeasible_with_mus`) emits **`Status: Conditional — Unlock Required`** blueprints (`Terminated` only for `hard_prohibited`/`retired_by_human`); see [references/bundle-compiler.md](references/bundle-compiler.md).
-- **Calibration**: read [references/examples-and-antipatterns.md](references/examples-and-antipatterns.md) for concrete trigger examples and 9 Good (✅) vs Bad (❌) step pairs.
+## 2. Tiers
 
-## 2. Deterministic Tier Selection (`Lite` | `Standard` | `Deep`)
+Pick **highest triggered tier** after Stage 0 (incl. `deepTriggerKeywords`):
 
-Assign the **highest triggered tier** after Stage 0 probe (including any repo-level `deepTriggerKeywords` in `.verified-planning.json`):
-
-| Tier | Trigger Rule | Minimum Pipeline |
+| Tier | Trigger | Pipeline |
 | :--- | :--- | :--- |
-| **`Lite`** | **ALL 4 hold**: (1) single module or <=1 week; (2) 100% internal & cheaply reversible; (3) no volatile external policy/compliance; (4) non-SSOT. | Stage 0 probe + targeted primary check + 1 lightweight critic -> compact Sections A/B/D + `validate_plan.mjs --tier lite` (if saved). Skip Gate 2 unless `block_for_human`/hidden risk surfaces. |
-| **`Standard`** | **Default** (and floor for consolidating competing legacy plans): cross-module or 2-week to 1-quarter reusable plan without `Deep` triggers. | Stages 0–5 + four-track search + 1-round isolated red-team (1–2 roles) + Gate 1 (conditional) + **Gate 2 (mandatory)** + Sections A–E + `validate_plan.mjs --tier standard --workspace .` + optional tracker sync. |
-| **`Deep`** | **ANY 1 triggers**: (1) project-level master framework / end-to-end SOP / multi-month SSOT; (2) restricted industry, platform ban, health/supplement claims, legal/patent/privacy/finance/prod migration, or `.verified-planning.json` `deepTriggerKeywords`; (3) fast-moving external algorithms/myths; (4) user asks for deep/expert/multi-round review. | Multi-wave four-track search + 2–3 rounds isolated 3-role red-team + Gate 1 (conditional) + **Gate 2 (mandatory)** + mandatory post-Gate-2 Phase 0–1 task check + Sections A–E + `validate_plan.mjs --tier deep --workspace .` (+ optional `--check-trace`) + optional tracker sync. |
+| `Lite` | <=1 module/wk, internal, reversible, no volatile policy, non-SSOT. | Stage 0, check, 1 critic → A/B/D, `--tier lite` if saved. |
+| `Standard` | Default / plan merges: cross-module or 2wk–1Q, no `Deep` risk. | Stages 0–5, 4-track, 1r critic (1–2 roles), Gate 2, A–E. |
+| `Deep` | Master/multi-month SSOT, ban/legal/health/privacy/finance/migration, volatile algorithms, or deep asked. | 4-track, 2–3r isolated 3-role critics, Gate 2, P0–1 audit, A–E. |
 
-**Four Dynamic Guardrails:**
-1. **Declare upfront in 1 line**: state tier + reason after Stage 0; explicit user tier overrides immediately (forcing `Lite` on a non-Deep `Standard` topic runs normal `Lite`; forcing `Lite` on a `Deep`-risk topic invokes Guardrail 4).
-2. **One-way mid-flight escalation**: promote `Lite -> Standard` on competing legacy plans, and promote to **`Deep`** on deprecated core rules, authoritative conflicts, newly surfaced ban/compliance red lines, or a `fatal` Round-1 critic finding (follow [references/adversarial-panel.md](references/adversarial-panel.md)).
-3. **Mode 2 scope-downgrade**: narrows *scope* to the affected slice only without waiving negative policy disconfirmation on high-risk replacement branches.
-4. **Forced-Lite (`DRAFT / UNVERIFIED`) Fast-Path**: if user forces `Lite` on a `Deep`-risk topic, follow Section 1 of [references/deliverable-contract.md](references/deliverable-contract.md) — stamp the top `DRAFT / UNVERIFIED` banner, stay **chat-only**, skip Stage 1 search / Stage 3 critic / Gate 2, and **never** overwrite canonical SSOT, supersede legacy plans, edit `GEMINI.md`/`AGENTS.md`/`CLAUDE.md`, or sync any external tracker.
+**Guardrails**: (1) Declare tier in 1 line. (2) Escalate one-way (`Lite→Standard` on merges; `→Deep` on deprecations, red lines, or `fatal` R1 critic). (3) Mode 2 narrows slice, never policy checks. (4) **Forced-Lite on `Deep` risk** ([deliverable-contract.md](references/deliverable-contract.md) §1): `DRAFT / UNVERIFIED` banner, **chat-only**, skip Stage 1/3/Gate 2, no SSOT/index/tracker/supersede edits.
 
-## 3. Hard-Gate SOP — Mode 1 (Create / Overhaul Plan)
+## 3. Mode 1 SOP (Load Ref First)
 
-Load the linked reference file before entering each stage. Advance monotonically (except authorized Stage 1 backfill on `Standard -> Deep` escalation or unverified Gate-2 fork re-checks).
-
-| Stage | Mandatory Reference | Hard Exit Gate (Must Be True Before Next Stage) |
+| Stage | Ref | Exit Gate |
 | :--- | :--- | :--- |
-| **0 · Grounding** | [references/search-and-evidence.md](references/search-and-evidence.md) | Real repo/live state & optional `.verified-planning.json` probed; competing legacy plans listed; assumptions quarantined; tier declared in 1 line; route-blocking unknowns cleared via **Gate 1** (<=5 questions) or Forced-Lite invoked. |
-| **1 · Four-Track Search** | [references/search-and-evidence.md](references/search-and-evidence.md) | Primary dated sources + deprecation checks + mandatory negative ban/pitfall queries + real-artifact probes + independence dedup complete (2-round zero-gain cap; log `search_mode: offline_degraded` if air-gapped). *(Lite: targeted check; Forced-Lite: exempt.)* |
-| **2 · Ledger & Draft** | [references/search-and-evidence.md](references/search-and-evidence.md) | Claims graded **L1–L4** (+ `[CONTESTED]` if needed; `Deep` `L1` carries valid `YYYY-MM-DD` date + concrete source/probe pointer); mechanism-based modules state bottleneck, boundary, and cost of omission; **no granular task tables yet** on `Standard`/`Deep`. |
-| **3 · Isolated Red-Team** | [references/adversarial-panel.md](references/adversarial-panel.md) | Stripped inline critic(s) ran (`subagent` or labeled `sequential_fallback`); vague remarks & naked vetoes dropped; each challenge supplies `breaks_when` + `what_would_make_it_work`, triaged (`retain/narrow/contested/overturn_to_l3/unresolved` + `block_for_human`); converged (<=3 rounds). *(Forced-Lite: exempt.)* |
-| **4 · Gate 2 & Expand** | [references/deliverable-contract.md](references/deliverable-contract.md) | **Gate 2** 1-page skeleton & target SSOT/supersede list signed off (skip on clean `Lite`/Forced-Lite; max 1 inline 3-line tweak allowed for single non-risk edit); Governance Metadata + Sections A–E expanded with observable DoD & Stop/Pivot/Unlock rules; post-expansion Phase 0–1 task check clean (`Deep` mandatory). |
-| **5 · Land & Verify** | [references/deliverable-contract.md](references/deliverable-contract.md) | SSOT landed (chat-only on Forced-Lite); `node <skill>/scripts/validate_plan.mjs <plan.md> --tier <tier> [--workspace .]` exits `0` (optional `--strict-workspace`, `--sweep-l3`, `--check-trace`, `--handoff`); competing plans marked `Superseded` after frontmatter; existing instruction index updated; tracker synced/`deferred`; **Hard Stop** on plan-only requests. |
+| 0 Ground | [search-and-evidence.md](references/search-and-evidence.md) | Probe repo/live/config; list legacy plans; quarantine assumptions; declare tier; Gate 1 (<=5 Qs). |
+| 1 Search | [search-and-evidence.md](references/search-and-evidence.md) | Primary dated, deprecation, negative ban/pitfall, live probes, `independence_key` dedup (2r cap; `offline_degraded`). |
+| 2 Ledger | [search-and-evidence.md](references/search-and-evidence.md) | `L1–L4` + `[CONTESTED]` (`Deep` `L1`: valid `YYYY-MM-DD` + pointer); mechanism modules; no tasks yet. |
+| 3 Red-Team | [adversarial-panel.md](references/adversarial-panel.md) | Isolated stripped critics (`subagent`/`sequential_fallback`); drop vague/naked vetoes; `breaks_when` + `what_would_make_it_work`; <=3r. |
+| 4 Expand | [deliverable-contract.md](references/deliverable-contract.md) | Gate 2 skeleton signed (max 1 tweak); `valid_until`, A–E, 6 ops gates, blackouts, `T0→T3`, DoD/Stop, `n>=20`, P0–1 audit. |
+| 5 Verify | [deliverable-contract.md](references/deliverable-contract.md) | `node <skill>/scripts/validate_plan.mjs <plan> --tier <t> [--workspace . --sweep-l3 --handoff <json> --as-of YYYY-MM-DD]` rc 0; supersede old; sync/defer tracker; Hard Stop. |
 
-## 4. Hard-Gate SOP — Mode 2 (Conflict Reopen & Mode 2B Positive Unlock)
+## 4. Mode 2 & Mode 2B
 
-Read [references/conflict-reopen.md](references/conflict-reopen.md) **in full** before acting, then execute strictly in order:
-1. **Localize Stop, Probe & 3-Way Branch**: freeze only impacted tasks; run minimal probe -> **Confirmed `L1`** (Step 2, or **Mode 2B** when a locked precondition flips `met`) | **Refuted/Transient Glitch** (unfreeze, zero SSOT mutation, 2-line note) | **Inconclusive/Blocked** (`pending_verification`, stop with Waiting Brief).
-2. **Classify Blast Radius**: **Level 1** (in-place task tweak) | **Level 2** (affected-slice surgical reopen + negative policy check if high-risk + Pre-Approval Brief for material shift/live rollback) | **Level 3** (Two-Gate protocol: **Gate L3-A** Pivot \| Hold as Conditional Unlock \| Retire -> if Pivot, Mode 1 `Deep` preserving surviving tracks -> **Gate 2**).
-3. **Conditional 4-Place Sweep & Validation**: log boundary-scoped `L3` (`breaks_when` + `reopen_if`, or mark `unlocked_by_evidence` on Mode 2B); reconcile existing surfaces only (SSOT + `validate_plan.mjs --tier <ssot_doc_tier> --workspace . --sweep-l3`; workspace hits; existing `GEMINI.md`/`AGENTS.md`/`CLAUDE.md`; bound tracker); pause for approval before live rollbacks.
-4. **Deliver 4-Line Delta Brief**: (1) verified new fact, (2) Level 1/2/3 rationale, (3) exact modified/dropped/added/unaffected items, (4) synced surfaces, validator/sweep status, tracker status (`synced | deferred | not_bound`), and any pending rollback/decision.
+Read [conflict-reopen.md](references/conflict-reopen.md): (1) Freeze impacted branch (or stale `valid_until`); probe → Confirmed `L1` (Step 2 / **Mode 2B**) | Transient (`429/502/503`, no edit) | Inconclusive (Waiting Brief). (2) **L1** task tweak; **L2** slice reopen; **L3** Gate L3-A (Pivot | Unlock | Retire); sunk-cost reset at L2/L3. (3) Scoped `L3` (`unlocked_by_evidence` on 2B) + 4-place `--sweep-l3`; pause before live rollbacks. (4) 4-line Delta brief.

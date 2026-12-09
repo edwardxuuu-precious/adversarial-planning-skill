@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Three-runtime auto-trigger hook for verified-planning (v1.6.0):
+ * Three-runtime auto-trigger hook for verified-planning (v1.7.0):
  *  - Google Antigravity (`PreInvocation`)
  *  - OpenAI Codex (`UserPromptSubmit`)
  *  - Claude Code (`UserPromptSubmit`)
@@ -87,7 +87,9 @@ const NON_PLANNING_SLASH = new RegExp(`^` + "`?" + `[/$](?:${SIBLING_SKILLS})` +
 const MID_PROMPT_SIBLING_DOLLAR = new RegExp(`(?<![a-zA-Z0-9_])\\$(?:${SIBLING_SKILLS})(?![a-zA-Z0-9_\\/-])`, "i");
 const MID_PROMPT_SIBLING_SLASH_VERB = new RegExp(`(?:请?用|使用|调用|走|\\b(?:use|run|invoke|call)\\b)\\s*` + "`?" + `[/$](?:${SIBLING_SKILLS})` + "`?" + `(?![a-zA-Z0-9_\\/-])`, "i");
 const MID_PROMPT_SIBLING_HYPHEN = new RegExp(`(?:^|[\\s，,。；;（(\`])\\/(?:${HYPHENATED_SIBLING_SKILLS})(?![a-zA-Z0-9_\\/-])`, "i");
-const BARE_DISCOVERY_SKILL_CALL = /(?:^`?product-discovery-loop`?(?![a-zA-Z0-9_/-])|(?:请?用|使用|调用|走|跑|\b(?:use|run|invoke|call)\b)\s*`?product-discovery-loop`?(?![a-zA-Z0-9_/-]))/i;
+const BARE_SIBLING_SKILL_CALL = new RegExp(`(?:^\`?(?:product-discovery-loop|meta-dtc-selector)\`?(?![a-zA-Z0-9_/-])|(?:请?用|使用|调用|走|跑|\\b(?:use|run|invoke|call)\\b)\\s*\`?(?:product-discovery-loop|meta-dtc-selector|${HYPHENATED_SIBLING_SKILLS})\`?(?![a-zA-Z0-9_/-]))`, "i");
+const EXPLICIT_CHAIN_TO_EXEC_PLAN = /(?:(?:然后|再|并|之后|后).{0,10}(?:生成|写|制定|出|编译|编制)(?:一?[份套个])?.{0,10}(?:执行总?方案|落地总?计划|行动计划|执行路线图|任务清单|master-plan)|(?:\b(?:and\s+)?then\s+(?:compile|generate|build|write|create)\s+(?:an?\s+|the\s+)?(?:execution\s+plan|master[- ]plan|rollout\s+plan|roadmap|task\s+list)\b))/i;
+const HANDOFF_COMPILE_TRIGGER = /(?:execution_handoff[._a-z0-9-]*\.json|\bcompile_handoff(?:\.mjs)?\b)/i;
 const NEUTRAL_SLASH_PREFIX = /^\/(?:goal|plan|teamwork)\b\s*/i;
 const FIGURE_IT_OUT_PHRASE = /^(?:please\s+)?figure\s+it\s+out\b/i;
 
@@ -173,9 +175,14 @@ const EXPLICIT_NEGATION_POST = /(?:verified-planning|这个\s*skill).{0,16}(?:�
 const SELF_MAINTENANCE_NEG = /(?:verified-planning.{0,30}(?:插件|hook\.mjs|validate_plan\.mjs|test_hook\.mjs|test_validator\.mjs|SKILL\.md|hooks\.json|plugin\.json|触发器)|(?:hook\.mjs|validate_plan\.mjs|test_hook\.mjs|test_validator\.mjs|SKILL\.md|hooks\.json).{0,24}(?:bug|报错|修|改|测试))/i;
 const META_SKILL_DISCUSSION_NEG = /(?:这个\s*skill|把.*做成\s*skill|升级.*skill|合并.*skill|整理(?:一下)?(?:你的|刚才的|上面的)?回复|解释给我听)/i;
 
+const NEGATED_PLAN_INTENT_NEG = /(?:(?:不要|别|不用|无需|不必)(?:再)?(?:做|写|出|列|搞)?(?:任何)?(?:规划|计划|方案|框架|路线图)|\b(?:don'?t|do\s+not|no|never|without)\s+(?:(?:make|write|create|build|draft|do)\s+)?(?:any\s+)?(?:plan(?:ning)?|roadmap|framework)\b)/i;
+const PERSONAL_LIFESTYLE_PLAN_NEG = /(?:(?:健身|训练|撸铁|增肌|减脂|减肥|饮食|食谱|旅游|旅行|行程|出游|自由行|自驾游|学习|备考|复习|考研|雅思|托福|读书|早睡|作息|婚礼|旅行).{0,6}(?:计划|规划|清单|攻略)|\b(?:meal|diet|workout|fitness|exercise|training|travel|trip|vacation|itinerary|study|exam|reading|wedding)\s+(?:plan|schedule|checklist)\b)/i;
+const PURE_SEO_301_NEG = /(?:(?:规划|制定|设计|整理|输出)(?:一下|一份)?\s*301\b|\b301\s+redirect\s+(?:plan|map|mapping|strategy|rules?)\b)/i;
+const PURE_COMPARE_PRICING_NEG = /(?:^(?:compare|contrast)\b.{0,48}\b(?:pricing|prices?|cost|costs|tiers?)\b|(?:对比|比较)(?:一下)?.{0,28}(?:价格|定价|费用|套餐|年费))/i;
+
 // 2. Hard negative exclusions (non-planning tasks that must NOT be hijacked)
-const PURE_DISCOVERY_NEG = /(?:0\s*(?:->|→|到)\s*1|\b(?:0\s+to\s+1|zero\s+to\s+one)\b|新产品.{0,12}(?:验证|发现|调研)|验证.{0,10}新想法|有没有人买单|需求验证|市场\s*cdd|商业尽调|最小\s*poc|\bpmf\b|用户访谈|客户发现|\b(?:product\s+discovery|customer\s+discovery|validate\s+a\s+new\s+(?:product|idea)|market\s+cdd|minimal\s+poc|product-discovery-loop)\b)/i;
-const POST_DISCOVERY_PLAN_OVERRIDE = /(?:(?:已完成|结束|做完).{0,6}(?:调研|验证|发现)|基于.{0,8}(?:调研|验证)(?:结论|结果)|(?:调研|验证)(?:完|通过)后|上市(?:验证|发布|推广).{0,10}(?:发布路线图|上线计划|上线路线图)|\b(?:after|post)[- ]discovery\b)/i;
+const PURE_DISCOVERY_NEG = /(?:0\s*(?:->|→|到)\s*1|\b(?:0\s+to\s+1|zero\s+to\s+one)\b|新产品.{0,12}(?:验证|发现|调研)|选品(?:计划|规划|方案)|验证.{0,10}新想法|有没有人买单|需求验证|市场\s*cdd|商业尽调|最小\s*poc|\bpmf\b|用户访谈|客户发现|\b(?:product\s+discovery|customer\s+discovery|validate\s+a\s+new\s+(?:product|idea)|market\s+cdd|minimal\s+poc|product-discovery-loop)\b)/i;
+const POST_DISCOVERY_PLAN_OVERRIDE = /(?:(?:已完成|结束|做完).{0,6}(?:调研|验证|发现)|基于.{0,8}(?:调研|验证)(?:结论|结果)|(?:调研|验证)(?:完|通过)后|(?:\+|＋|并|然后|再).{0,8}(?:写|出|生成|制定|编译)(?:一?[份套个])?.{0,8}(?:执行总?方案|落地总?计划|行动计划)|上市(?:验证|发布|推广).{0,10}(?:发布路线图|上线计划|上线路线图)|\b(?:after|post)[- ]discovery\b)/i;
 
 const TRIVIAL_PLAN_OP_NEG = /(?:错别字|拼写错误|润色.{0,10}措辞|\b(?:fix|update)\s+(?:the\s+)?(?:typo|typos|spelling|formatting)\b|读一下.{0,16}(?:路线图|清单|计划|方案|框架|sop)|看一下.{0,16}(?:清单|计划|路线图).{0,12}(?:几项|没做|还有|进度)|(?:还有几项|哪些)没做|什么时候出的|第\s*\d+\s*(?:点|条|列).{0,12}(?:写了什么|对吗|是什么)|\bhow\s+many\s+(?:tasks|items)\b|发到.{0,10}群|删掉过期的.{0,14}(?:清单|计划|文档)|转成\s*(?:jira|linear|github)?\s*ticket|\bconvert\s+.*\bto\s+tickets?\b)/i;
 const ONGOING_EXEC_NEG = /(?:(?:照着|按照?|根据).{0,18}(?:任务清单|执行清单|总?框架|路线图|执行计划|(?<![a-zA-Z])sop(?![a-zA-Z])).{0,12}(?:把|做|执行|推进|完成)|\bfollow\s+(?:the\s+)?(?:task\s+list|plan|sop|roadmap)\b)/i;
@@ -184,7 +191,7 @@ const SOFTWARE_FRAMEWORK_NEG = /(?:(?:前端|后端|测试|开源|UI|Web|JS|CSS|
 
 const PURE_GIT_NEG = /(?:(?:^|\s)git\s+(?:commit|push|pull|rebase|merge|cherry-pick|status|diff|checkout|stash)\b|\bmerge\s+conflict\b|\breopen\s+(?:pr|pull\s+request|issue)\s*#?\d*|\bpr\s*#\d+|帮我\s*(?:commit|提\s*pr|合代码))/i;
 const PURE_SCRIPT_OR_COMPONENT_NEG = /(?:(?:写(?:一?个)?|编写|实现).{0,18}(?:脚本|函数|单测|单元测试|组件|页面|工具|CLI|解析器|校验器)|\b(?:write|create|build|implement)\s+(?:an?\s+)?(?:\w+\s+){0,2}(?:unit\s+test|test\s+case|script|function|component|cli\s+tool|parser|linter|validator)\b)/i;
-const PURE_BUGFIX_NEG = /(?:(?:修(?:一下|复)?|排查|定位|debug)\s*.{0,24}(?:bug|报错|错误|异常|401|403|404|500|测试|接口|代码)|(?:代码|接口|页面|登录|定时任务|测试).{0,14}(?:报错|报\s*(?:401|403|404|500)|错了|异常).{0,14}(?:修(?:一下|复)?|排查|debug|改一下)|(?:\bfix\b|\bdebug\b).{0,32}\b(?:bug|error|401|403|404|500|test|crash|build|issue|ci|endpoint)\b|\b(?:test|endpoint|api|ci|build|code)\b.{0,30}\b(?:401|403|404|500|fails?|errors?|crashes?)\b.{0,30}\b(?:fix|debug|investigate|troubleshoot)\b|改一下这(?:一行|个文件|个函数))/i;
+const PURE_BUGFIX_NEG = /(?:(?:修(?:一下|复)?|排查|定位|debug)\s*.{0,24}(?:bug|报错|错误|异常|401|403|404|500|测试|接口|代码|[\w./-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|rb|sql|css|scss|liquid|sh)\b)|(?:代码|接口|页面|登录|定时任务|测试).{0,14}(?:报错|报\s*(?:401|403|404|500)|错了|异常).{0,14}(?:修(?:一下|复)?|排查|debug|改一下)|(?:\bfix\b|\bdebug\b).{0,32}\b(?:bug|error|401|403|404|500|test|crash|build|issue|ci|endpoint)\b|\b(?:test|endpoint|api|ci|build|code)\b.{0,30}\b(?:401|403|404|500|fails?|errors?|crashes?)\b.{0,30}\b(?:fix|debug|investigate|troubleshoot)\b|改一下这(?:一行|个文件|个函数))/i;
 const EXPLICIT_PLAN_CONFLICT_OVERRIDE = /(?:冲突|推翻|重开|改前提|失效|走不通|行不通|框架|路线图|\b(?:re-?baseline|conflict|overturn|reopen\s+(?:the\s+)?plan|invalidates?)\b)/i;
 const DOMAIN_PLAN_API_NOUN = /(?:(?:价格|套餐|订阅|计费)?方案\s*(?:接口|api)|\b(?:pricing|billing|subscription|existing)\s+plan\s+(?:api|endpoint|route)\b)/i;
 
@@ -200,19 +207,19 @@ const EXPLICIT_CONFLICT_REOPEN = /(?:重开冲突|冲突重开|局部重开|\bco
 const CONFLICT_ANCHOR_CN = /(?:原(?:来|先|有|本)?|之前|目前|当前|现有|正在执行|原先定|这条|锁定(?:中)?|暂存)的?.{0,14}(?:框架|规划|计划|方案|蓝图|清单|路线图?|任务|假设|前提|渠道|供应商|阶段\s*\d+|phase\s*\d+)/i;
 const CONFLICT_ANCHOR_EN = /\b(?:existing|current|active|our|original|the|locked|parked|conditional)\s+(?:[\w-]+\s+){0,3}(?:plan|blueprint|roadmap|framework|sop|task\s+list|assumption|premise|phase\s*\d+|unlock\s+gate)\b/i;
 const UNLOCK_VERB_CN = /(?:前置(?:条件)?(?:都|全部|均)?已(?:经)?(?:满足|达成|通过|解除|核验|确认)|解锁条件(?:都|全部)?已(?:经)?(?:满足|达成|通过|核验)|条件(?:已)?解锁|边界(?:条件)?(?:已)?满足|已拿到.{0,12}(?:书面报价|认证|资质|授权|许可|批文))/;
-const UNLOCK_VERB_EN = /\b(?:preconditions?\s+(?:are\s+|have\s+been\s+|is\s+)?(?:met|satisfied|cleared|unlocked|verified)|condition(?:s)?\s+(?:is\s+|are\s+)?unlocked|unlock\s+(?:verified|confirmed|cleared)|unlock\s+threshold\s+(?:met|cleared|reached))\b/i;
+const UNLOCK_VERB_EN = /\b(?:preconditions?\s+(?:(?:[^.,;!\n]{0,30})\s+)?(?:met|satisfied|cleared|unlocked|verified)|condition(?:s)?\s+(?:is\s+|are\s+)?unlocked|unlock\s+(?:condition|gate|threshold|criteria)?\s*(?:is\s+|are\s+|has\s+been\s+|have\s+been\s+)?(?:verified|confirmed|cleared|met|reached))\b/i;
 const UNLOCK_NEG_BEFORE = /(?:还没(?:有)?|尚未|还未|仍未|暂未|未|没有|没能|如果|若|假如|假设|一旦|当)\s*$|(?:\b(?:not\s+yet|unmet|haven'?t|hasn'?t|if|when|suppose|whether)\s+(?:the\s+)?)$/i;
 const UNLOCK_PROMOTE_HINT = /(?:推进|解锁|升级|转入|重开|激活|放行|启动\s*phase|\b(?:promote|activate|reopen|proceed\s+to|unblock|release)\b)/i;
 const UNLOCK_EXPLICIT_MODE2B = /(?:mode\s*2b|正向(?:条件)?解锁|前置条件解锁)/i;
-const CONFLICT_VERB_CN = /(?:冲突|矛盾|推翻|翻车|失效|走不通|行不通|对不上|不成立|发现其实|实际是|重开|局部调整|纠偏|改前提|砍半|只剩一半|减半|砍了|缩水|禁了|封了|封禁|下架|退役|废弃|停产|否决|不批|错了|政策变了|前提变了|(?<!不|别|无需|无须|不必)要改|得重做|得调整|得重新调整|报\s*(?:401|403|404|410|451)|被拒|无权限)/;
-const CONFLICT_VERB_EN = /\b(?:contradict(?:s|ed)?|conflicts?\s+with|overturn(?:s|ed)?|re-?baseline|reopen\s+(?:the\s+)?(?:plan|framework|branch|module)|invalidates?\s+(?:phase|our|the|existing|active)|breaks?\s+(?:the|our)|blocks?\s+(?:the|our)|derails?|prohibited|banned|deprecated|won'?t\s+work|doesn'?t\s+work|no\s+longer\s+valid|returns?\s+(?:401|403|404|410|451)|permission\s+denied|access\s+denied)\b/i;
+const CONFLICT_VERB_CN = /(?:冲突|矛盾|推翻|翻车|失效|过时|过期|走不通|行不通|对不上|不成立|发现其实|实际是|重开|重验|重审|局部调整|纠偏|改前提|砍半|只剩一半|减半|砍了|缩水|禁了|封了|封禁|下架|退役|废弃|停产|否决|不批|错了|政策变了|前提变了|(?<!不|别|无需|无须|不必)要改|得重做|得调整|得重新调整|报\s*(?:401|403|404|410|451)|被拒|无权限)/;
+const CONFLICT_VERB_EN = /\b(?:contradict(?:s|ed)?|conflicts?\s+with|overturn(?:s|ed)?|re-?baseline|re-?verify\s+before\s+launch|expired|stale|reopen\s+(?:the\s+)?(?:plan|framework|branch|module)|invalidates?\s+(?:phase|our|the|existing|active)|breaks?\s+(?:the|our)|blocks?\s+(?:the|our)|derails?|prohibited|banned|deprecated|won'?t\s+work|doesn'?t\s+work|no\s+longer\s+valid|returns?\s+(?:401|403|404|410|451)|permission\s+denied|access\s+denied)\b/i;
 const STRONG_MIDFLIGHT_PHRASE = /(?:执行到一半|做到一半|中途发现|跑了一半|半路发现|实测推翻|复测发现|客户说.{0,16}(?:一半|砍|变|不)|老板刚否决|\bwe\s+just\s+learned\b|\bwait,\s+our\b|\bmid-?flight\b)/i;
 const WEAK_DISCOVERY_PHRASE = /(?:实测发现|测完发现|刚查到|刚确认|刚才发现)/;
 
 // 5. Mode 1: Framework / Plan / Roadmap / SOP / Task-list creation or overhaul
-const PLAN_NOUN_CN = /(?:(?:总|完整|架构|项目|业务|增长|运营|执行|治理|重构|迁移|升级|内容|合规|seo|geo)框架|(?:执行|项目|成长|增长|运营|季度|月度|年度|工作|上线|发布|推广|迁移|改造|合规|seo|geo|内容|产品|后端|前端)?(?:规划|计划)|(?:执行|技术|重构|增长|运营|项目|落地|应急|整改|迁移|合规|架构|改造|升级)方案|(?:任务|执行|待办|行动|排雷|检查|核查|验收|整改|合规|上线|落地|投放|草稿)清单|路线图|任务拆解|里程碑|标准作业流程|(?:操作|全流程|客服|应急|上线)?\s*(?<![a-zA-Z])sop(?![a-zA-Z]))/i;
-const PLAN_NOUN_EN = /\b(?:(?:master|project|strategic|technical|seo|growth|architecture|operational)\s+framework|roadmap|(?:master|action|project|execution|migration|implementation|rollout|sprint|refactor(?:ing)?|work|growth|launch|release|seo|content|cutover|remediation|upgrade|phased|quarterly|annual|\d+-day|q[1-4]|existing|current)\s+plan|(?:seo|growth|rollout|migration|go-to-market)\s+strategy|(?:action\s+|launch\s+|release\s+|qa\s+)?checklist|task\s+list|blueprint|playbook|runbook|end-to-end\s+sop|\bsop\b)\b/i;
-const PLAN_ACTION_CN = /(?:(?:做|建|写|出|列|整理|排)(?:一?[个份套张次]|出)|(?:直接|帮我|给我|请|走\s*deep\s*)做|建立|设计|制定|规划|梳理|拆解|搭建|重构|重写|重做|更新|完善|盘一遍|调整|修改|来一份|给一份|要一份)/i;
+const PLAN_NOUN_CN = /(?:(?:总|完整|架构|项目|业务|增长|运营|执行|治理|重构|迁移|升级|内容|合规|seo|geo)框架|(?:执行|落地|实施|行动|项目|成长|增长|运营|季度|月度|年度|工作|上线|发布|推广|迁移|改造|合规|seo|geo|内容|产品|后端|前端)?总?(?:规划|计划)|(?:执行|落地|实施|行动|技术|重构|增长|运营|项目|应急|整改|迁移|合规|架构|改造|升级)总?方案|(?:滚动)?(?:任务|执行|待办|行动|排雷|检查|核查|验收|整改|合规|上线|落地|投放|草稿)清单|路线图|任务拆解|里程碑|标准作业流程|(?:操作|全流程|客服|应急|上线)?\s*(?<![a-zA-Z])sop(?![a-zA-Z]))/i;
+const PLAN_NOUN_EN = /\b(?:(?:master|project|program|strategic|technical|seo|growth|architecture|operational|execution)\s+framework|roadmap|(?:master|action|project|program|execution|migration|implementation|rollout|sprint|refactor(?:ing)?|work|growth|launch|release|seo|content|cutover|remediation|upgrade|phased|quarterly|annual|\d+-day|q[1-4]|existing|current)\s+plan|(?:seo|growth|rollout|migration|go-to-market)\s+strategy|(?:action\s+|launch\s+|release\s+|qa\s+)?checklist|(?:rolling\s+|phased\s+)?task\s+list|blueprint|playbook|runbook|end-to-end\s+sop|\bsop\b)\b/i;
+const PLAN_ACTION_CN = /(?:(?:做|建|写|出|列|整理|排|生成|编制|拟定)(?:一?[个份套张次]|出)|(?:写|出|生成|编制|拟定)(?=(?:执行|落地|实施|行动|迁移|重构|发布|上线|运营)总?(?:方案|计划)|路线图|总框架|(?:滚动)?(?:任务|执行|行动)清单)|(?:直接|帮我|给我|请|走\s*deep\s*)做|建立|设计|制定|规划|梳理|拆解|搭建|重构|重写|重做|更新|完善|盘一遍|调整|修改|来一份|给一份|要一份|compile)/i;
 const PLAN_ACTION_EN = /\b(?:build|create|design|draft|write|make|outline|structure|map\s+out|put\s+together|lay\s+out|break\s+down|overhaul|revise|restructure|consolidate|update|plan\s+out|need\s+(?:a|an)|help\s+(?:me|us))\b/i;
 const COLLOQUIAL_PLAN_CN = /(?:规划一下|排个|拆一下|分阶段).{0,24}(?:怎么做|几个阶段|30\s*天|60\s*天|90\s*天|下季度|排期|里程碑|步骤|工作)/;
 const COLLOQUIAL_PLAN_EN = /\bplan\s+out\b.{0,40}\b(?:step\s+by\s+step|phased|roadmap|milestones?)\b/i;
@@ -239,7 +246,8 @@ function isPlanAction(s) {
 }
 
 function isMasterMigrationOrFramework(s) {
-  return /(?:总框架|完整框架|路线图|迁移计划|升级迁移|\bmaster\s+framework\b|\bmigration\s+plan\b|\brollout\s+plan\b)/i.test(s);
+  if (PURE_COMPARE_PRICING_NEG.test(s)) return false;
+  return /(?:总框架|完整框架|执行总方案|路线图|迁移计划|升级迁移|\bmaster\s+framework\b|\bmigration\s+plan\b|\brollout\s+plan\b)/i.test(s);
 }
 
 function hasUnnegatedUnlockSignal(s) {
@@ -247,7 +255,8 @@ function hasUnnegatedUnlockSignal(s) {
     let m;
     while ((m = re.exec(s)) !== null) {
       const pre = s.slice(Math.max(0, m.index - 18), m.index);
-      if (!UNLOCK_NEG_BEFORE.test(pre)) return true;
+      const innerNeg = /\b(?:not\s+yet|not|never|unmet|haven'?t|hasn'?t|isn'?t|aren'?t|if|whether)\b/i.test(m[0]);
+      if (!UNLOCK_NEG_BEFORE.test(pre) && !innerNeg) return true;
     }
   }
   return false;
@@ -269,6 +278,7 @@ function isConflictReopen(s) {
   const hasAnchor = CONFLICT_ANCHOR_CN.test(s) || CONFLICT_ANCHOR_EN.test(s);
   const hasVerb = CONFLICT_VERB_CN.test(s) || CONFLICT_VERB_EN.test(s);
   if (hasAnchor && hasVerb) return true;
+  if (/(?:方案|计划|蓝图)过期|plan\s+(?:is\s+)?expired/i.test(s)) return true;
   if (STRONG_MIDFLIGHT_PHRASE.test(s) && (hasVerb || isPlanNoun(s))) return true;
   if (WEAK_DISCOVERY_PHRASE.test(s) && hasVerb && (hasAnchor || isPlanNoun(s))) return true;
   return false;
@@ -335,12 +345,8 @@ function pickMode1TierHint(s, config = null) {
   if (projectDeepHit) {
     return `Deep (project .verified-planning.json keyword "${projectDeepHit}" triggered; verify in Stage 0)`;
   }
-  if (hasDeep) {
-    return "Deep (any-1 Deep trigger likely met; verify in Stage 0)";
-  }
-  if (hasLite) {
-    return "Lite (verify all 4 Lite criteria hold in Stage 0)";
-  }
+  if (hasDeep) return "Deep (any-1 Deep trigger likely met; verify in Stage 0)";
+  if (hasLite) return "Lite (verify all 4 Lite criteria hold in Stage 0)";
   return "Standard (default; verify in Stage 0)";
 }
 
@@ -366,10 +372,13 @@ export function classifyPrompt(rawPrompt, config = null) {
     (MID_PROMPT_SIBLING_DOLLAR.test(prompt) ||
       MID_PROMPT_SIBLING_SLASH_VERB.test(prompt) ||
       MID_PROMPT_SIBLING_HYPHEN.test(prompt) ||
-      BARE_DISCOVERY_SKILL_CALL.test(prompt) ||
+      (BARE_SIBLING_SKILL_CALL.test(prompt) && !EXPLICIT_CHAIN_TO_EXEC_PLAN.test(prompt)) ||
       matchesExtraSiblingSkill(prompt, config))
   ) {
     return { matched: false, reason: "other_slash_command" };
+  }
+  if (!EXPLICIT_TRIGGER.test(prompt) && NEGATED_PLAN_INTENT_NEG.test(prompt)) {
+    return { matched: false, reason: "explicit_negation" };
   }
 
   // 1. Pure Q&A / explanation / translation / summarization
@@ -387,21 +396,31 @@ export function classifyPrompt(rawPrompt, config = null) {
     const mode2b = !mode2 && isPositiveUnlockReopen(prompt) && !isUmbrellaDefaultPrompt && !isPureCreateWithoutReopen;
     return {
       matched: true,
-      mode: mode2
-        ? "Mode 2 (Update / Conflict Reopen)"
-        : mode2b
-          ? "Mode 2B (Positive Precondition Unlock)"
-          : "Mode 1 (Create / Overhaul Plan)",
-      tierHint: mode2
-        ? "Classify blast radius Level 1 / 2 / 3 before mutating SSOT"
-        : mode2b
-          ? "Verify unlocked precondition via L1 probe before promoting locked phase"
-          : pickMode1TierHint(prompt, config),
+      mode: mode2 ? "Mode 2" : mode2b ? "Mode 2B" : "Mode 1",
+      tierHint: mode2 ? "Level 1 / 2 / 3" : mode2b ? "Unlock L1" : pickMode1TierHint(prompt, config),
       reason: "explicit",
     };
   }
 
-  // 3. Trivial plan ops, ongoing execution, and pure interface sketches
+  if (HANDOFF_COMPILE_TRIGGER.test(prompt) && !PURE_BUGFIX_NEG.test(prompt)) {
+    return {
+      matched: true,
+      mode: "Mode 1",
+      tierHint: "Deep",
+      reason: "handoff_compile",
+    };
+  }
+
+  // 3. Trivial plan ops, ongoing execution, personal lifestyle plans, SEO 301 maps, and pure interface sketches
+  if (PERSONAL_LIFESTYLE_PLAN_NEG.test(prompt)) {
+    return { matched: false, reason: "personal_lifestyle_plan" };
+  }
+  if (PURE_SEO_301_NEG.test(prompt)) {
+    return { matched: false, reason: "seo_redirect_route" };
+  }
+  if (PURE_COMPARE_PRICING_NEG.test(prompt)) {
+    return { matched: false, reason: "pure_qa_lookup" };
+  }
   if (TRIVIAL_PLAN_OP_NEG.test(prompt)) {
     return { matched: false, reason: "trivial_plan_op" };
   }
@@ -452,16 +471,16 @@ export function classifyPrompt(rawPrompt, config = null) {
   if (isConflictReopen(prompt)) {
     return {
       matched: true,
-      mode: "Mode 2 (Update / Conflict Reopen)",
-      tierHint: "Classify blast radius Level 1 / 2 / 3 before mutating SSOT",
+      mode: "Mode 2",
+      tierHint: "Level 1 / 2 / 3",
       reason: "conflict_reopen",
     };
   }
   if (isPositiveUnlockReopen(prompt)) {
     return {
       matched: true,
-      mode: "Mode 2B (Positive Precondition Unlock)",
-      tierHint: "Verify unlocked precondition via L1 probe before promoting locked phase",
+      mode: "Mode 2B",
+      tierHint: "Unlock L1",
       reason: "precondition_unlock",
     };
   }
@@ -475,7 +494,7 @@ export function classifyPrompt(rawPrompt, config = null) {
   ) {
     return {
       matched: true,
-      mode: "Mode 1 (Create / Overhaul Plan)",
+      mode: "Mode 1",
       tierHint: pickMode1TierHint(prompt, config),
       reason: "plan_creation",
     };
@@ -545,28 +564,33 @@ export async function shouldSkipDuplicateAgy(conversationId, initialNumSteps, pr
 }
 
 function buildReminder(result, skillPath, config = null) {
-  const validatorPath = join(dirname(skillPath), "scripts", "validate_plan.mjs");
   const hintedTier = result.tierHint.startsWith("Deep") ? "deep" : result.tierHint.startsWith("Lite") ? "lite" : "standard";
-  let modeGuidance;
-  if (result.mode.startsWith("Mode 2")) {
-    modeGuidance =
-      `Load references/conflict-reopen.md, freeze only the impacted branch, verify the new fact, classify Level 1/2/3 blast radius, log L3, run 4-place sweep + \`node "${validatorPath}" <plan.md> --tier <ssot_doc_tier> --workspace . --sweep-l3\`, and report a 4-line Delta brief.`;
+  let body;
+  if (result.mode.startsWith("Mode 2B")) {
+    body = `Read ${skillPath} & references/conflict-reopen.md. Verify L1, re-check profit, unlock L3, \`scripts/validate_plan.mjs --sweep-l3\`, Delta.`;
+  } else if (result.mode.startsWith("Mode 2")) {
+    body = `Read ${skillPath} & references/conflict-reopen.md. Probe L1, log L3, \`scripts/validate_plan.mjs --sweep-l3\`, 4-line Delta.`;
   } else if (result.tierHint.includes("DRAFT / UNVERIFIED")) {
-    modeGuidance =
-      `Honor the user's Lite override ONLY via Guardrail 4 (Forced-Lite Fast-Path): place the top 'DRAFT / UNVERIFIED' banner, stay chat-only (do NOT overwrite SSOT, supersede legacy plans, edit AGENTS/GEMINI/CLAUDE.md, or sync any tracker), list unverified assumptions & risk flags, and note that Deep verification is required before live execution (if user insists on saving a draft file, run \`node "${validatorPath}" <draft.md> --tier lite\`).`;
-  } else if (result.tierHint.startsWith("Lite (")) {
-    modeGuidance =
-      `Verify all 4 Lite criteria in Stage 0 (escalate immediately if any fails), declare tier in 1 line, run targeted primary check + lightweight feasibility/policy check (skip Gate 2 unless hidden risk surfaces), and run \`node "${validatorPath}" <plan.md> --tier lite\` if saving a file.`;
+    body = `Read ${skillPath}. Guardrail 4 chat-only; no SSOT/tracker edits; \`scripts/validate_plan.mjs --tier lite\` if saved.`;
+  } else if (result.tierHint.startsWith("Lite")) {
+    body = `Read ${skillPath}. Verify 4 Lite gates; targeted critic; \`scripts/validate_plan.mjs --tier lite\` if saved.`;
   } else {
-    modeGuidance =
-      `Declare tier (Lite/Standard/Deep) in 1 line after Stage 0 probe, run four-track search + context-isolated red-team per tier, pass Human Gate 2 before full task expansion, and run \`node "${validatorPath}" <plan.md> --tier ${hintedTier} --workspace .\` on the final SSOT doc.`;
+    body = `Read ${skillPath}. Stages 0-5, 4-track, red-team, Gate 2, \`scripts/validate_plan.mjs --tier ${hintedTier} --workspace .\``;
   }
 
-  const lines = [
-    `[verified-planning Hook Triggered] Detected ${result.mode} (initial hint: ${result.tierHint}).`,
-    `Read ${skillPath} in full before drafting any framework, roadmap, SOP, task list, or plan update.`,
-    `Execution floor: ${modeGuidance} If the user actually wants 0->1 product discovery, one-off lookup, or direct code execution, decline verified-planning and route to the appropriate workflow instead.`,
-  ];
+  const kwMatch = result.tierHint.match(/keyword "([^"]+)"/);
+  const shortHint = result.tierHint.includes("DRAFT / UNVERIFIED")
+    ? "DRAFT / UNVERIFIED"
+    : kwMatch
+      ? `Deep (${kwMatch[1]})`
+      : result.tierHint.startsWith("Deep")
+        ? "Deep"
+        : result.tierHint.startsWith("Lite")
+          ? "Lite"
+          : result.tierHint.startsWith("Standard")
+            ? "Standard"
+            : result.tierHint;
+  const lines = [`[verified-planning Hook Triggered] ${result.mode}|${shortHint}`, body];
 
   if (config) {
     const hints = [];
@@ -581,7 +605,7 @@ function buildReminder(result, skillPath, config = null) {
       hints.push(`traceLogPath=${config.traceLogPath.trim()}`);
     }
     if (hints.length > 0) {
-      lines.push(`Project config (.verified-planning.json): ${hints.join(", ")}.`);
+      lines.push(`Cfg: ${hints.join(", ")}`);
     }
   }
 

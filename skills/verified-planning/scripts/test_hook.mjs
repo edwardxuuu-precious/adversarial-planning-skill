@@ -607,4 +607,33 @@ for (const un of unlockNegatives) {
   assert.equal(res.matched, false, `Mode 2B MUST NOT false-positive on: ${un} (got ${JSON.stringify(res)})`);
 }
 
-console.log(`ALL ${passed + 2 + roundAHookChecks.length + unlockPositives.length + unlockNegatives.length} classification cases + 14 E2E/concurrency/large-payload/Claude/config/Mode2B hook suites PASSED.`);
+// E2E 15: Wave 7.2 routing precision/recall (E-12..E-15) & compact hook stdout <= 360B
+for (const negP of [
+  "不要做任何规划，直接修 auth.ts line 12",
+  "帮我写一份本周健身计划",
+  "帮我写一份日本7天旅游计划",
+  "帮我制定一个选品计划",
+  "Compare AWS vs GCP migration plan pricing",
+  "Use meta-dtc-selector to calculate unit economics and rollout plan",
+  "帮我规划 301 重定向映射",
+]) {
+  const res = classifyPrompt(negP);
+  assert.equal(res.matched, false, `Wave 7.2 must NOT hijack: ${negP} (got ${JSON.stringify(res)})`);
+}
+for (const [posP, expMode] of [
+  ["Deep 深度模式制定完整的执行总方案", "Mode 1"],
+  ["Compile execution_handoff.v1.json into master-plan.md", "Mode 1"],
+  ["Phase 0 precondition is now met via signed quote. Reopen Phase 1", "Mode 2B"],
+  ["选品+100轮对抗+写执行方案", "Mode 1"],
+  ["当前方案已经过了一个月，启动前需要复核哪些过时前提？", "Mode 2"],
+  ["方案过期重验，启动前检查前提", "Mode 2"],
+]) {
+  const res = classifyPrompt(posP);
+  assert.equal(res.matched, true, `Wave 7.2 should match: ${posP} (got ${JSON.stringify(res)})`);
+  assert.equal(res.mode, expMode, `Wave 7.2 mode mismatch on: ${posP} (got ${res.mode})`);
+}
+const rM2b = runHook({ hook_event_name: "UserPromptSubmit", prompt: "之前锁定的方案前置条件已满足，帮我解锁 Phase 1" });
+const m2bTxt = rM2b.hookSpecificOutput?.additionalContext || "";
+assert.ok(m2bTxt.includes("Mode 2B") && m2bTxt.includes("unlock L3"), `E-15 Mode 2B must emit dedicated unlock copy: ${m2bTxt}`);
+
+console.log(`ALL ${passed + 2 + roundAHookChecks.length + unlockPositives.length + unlockNegatives.length + 13} classification cases + 15 E2E/concurrency/large-payload/Claude/config/Mode2B/W7.2 hook suites PASSED.`);

@@ -95,10 +95,10 @@ if (HAS_PLUGIN_MANIFEST) {
 
 // 5. Context-load & Codex metadata budget checks
 const skillBytes = Buffer.byteLength(skillMd, "utf8");
-assert.ok(skillBytes <= 10500, `SKILL.md exceeds lean context budget (${skillBytes} bytes > 10500)`);
+assert.ok(skillBytes <= 4500, `SKILL.md exceeds lean context budget (${skillBytes} bytes > 4500)`);
 
 const descMatch = skillMd.match(/^description:\s*(.+)$/m);
-assert.ok(descMatch && descMatch[1].length <= 420, `SKILL.md description too long (${descMatch?.[1]?.length || 0} chars)`);
+assert.ok(descMatch && descMatch[1].length <= 180, `SKILL.md description too long (${descMatch?.[1]?.length || 0} chars)`);
 
 const shortDescMatch = openaiYaml.match(/^\s*short_description:\s*"([^"]+)"/m);
 assert.ok(shortDescMatch, "openai.yaml must define short_description");

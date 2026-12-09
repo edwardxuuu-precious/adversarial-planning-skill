@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Golden scenario & dual-grader (Transcript + Outcome) evaluation harness for verified-planning (v1.6.0).
+ * Golden scenario & dual-grader (Transcript + Outcome) evaluation harness for verified-planning (v1.7.0).
  *
  * Modes:
  *   1. Default (CI & local):

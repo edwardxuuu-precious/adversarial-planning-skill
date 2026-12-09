@@ -580,4 +580,31 @@ const rSentinel = runHook({
 });
 assert.deepEqual(rSentinel, {}, "v1.6.0 exact line-1 worker sentinel must emit {} silently");
 
-console.log(`ALL ${passed + 2 + roundAHookChecks.length} classification cases + 13 E2E/concurrency/large-payload/Claude/config hook suites PASSED.`);
+// E2E 14: v1.7.0 Mode 2B positive precondition unlock triggers (zero false positives on negated/device/normal prompts!)
+const unlockPositives = [
+  "之前锁定的方案前置条件已满足，帮我解锁 Phase 1",
+  "当前蓝图已拿到书面报价，解锁条件已达成，推进阶段 1",
+  "Precondition met on our locked blueprint, promote Phase 1",
+  "Our conditional plan unlock verified — unblock Phase 1 tasks",
+  "Mode 2B 正向条件解锁当前方案",
+];
+for (const up of unlockPositives) {
+  const res = classifyPrompt(up);
+  assert.equal(res.matched, true, `Mode 2B should match: ${up} (got ${JSON.stringify(res)})`);
+  assert.equal(res.reason, "precondition_unlock", `Mode 2B reason mismatch on: ${up} (got ${res.reason})`);
+  assert.ok(res.mode.includes("Mode 2B"), `Expected Mode 2B on: ${up} (got ${res.mode})`);
+}
+const unlockNegatives = [
+  "我刚解锁了新手机屏幕",
+  "Unlocked my MacBook with Face ID",
+  "如果前置条件已满足的话怎么判断？",
+  "之前方案的前置条件还没满足",
+  "The precondition is not yet met on our plan",
+  "Explain what precondition met means in formal logic",
+];
+for (const un of unlockNegatives) {
+  const res = classifyPrompt(un);
+  assert.equal(res.matched, false, `Mode 2B MUST NOT false-positive on: ${un} (got ${JSON.stringify(res)})`);
+}
+
+console.log(`ALL ${passed + 2 + roundAHookChecks.length + unlockPositives.length + unlockNegatives.length} classification cases + 14 E2E/concurrency/large-payload/Claude/config/Mode2B hook suites PASSED.`);

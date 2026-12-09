@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Structural, evidence-provenance, workspace, L3-sweep, handoff, and audit-trace quality gate
- * for verified-planning SSOT deliverables (v1.6.0).
+ * Structural, evidence-provenance, workspace, L3-sweep, handoff, conditional-unlock,
+ * and audit-trace quality gate for verified-planning SSOT deliverables (v1.7.0).
  *
  * Usage:
  *   node validate_plan.mjs <plan.md> [--tier lite|standard|deep]
@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 
 const VALIDATOR_DIR = dirname(fileURLToPath(import.meta.url));
 const CONTRACT_PATH = resolve(VALIDATOR_DIR, "..", "assets", "epistemic-contract.v2.json");
-export const EXPECTED_CONTRACT_SHA256 = "sha256:48ed99209fb0bf96293dd6cf563580b5bf478921d02bb8de6779ae1abd0577a0";
+export const EXPECTED_CONTRACT_SHA256 = "sha256:83771f48797f7c1c164543666e7d8e2a25243123749c4aedbb95940fb3fd8d3d";
 
 const VALID_TIERS = ["lite", "standard", "deep"];
 const MAX_SWEEP_FILE_BYTES = 4 * 1024 * 1024; // 4MB safety cap per swept file
@@ -303,9 +303,50 @@ export function hasTopDraftBanner(text) {
  * Check ONLY YAML frontmatter `status:` (stripping inline `#` comments, supporting CJK) or top preamble
  * for a non-negated Superseded / Terminated / Archived / Deprecated / DRAFT banner.
  */
-const TERMINATED_VERDICT_STATUSES = new Set(["infeasible_with_mus", "killed_human_override"]);
+const TERMINATED_VERDICT_STATUSES = new Set(["hard_prohibited", "retired_by_human"]);
+const UNLOCK_VERDICT_STATUSES = new Set(["viable_via_unlock"]);
 
-function hasTopTerminatedBanner(rawMd) {
+export function normalizeVerdictStatus(raw, contract = null) {
+  if (typeof raw !== "string") return raw;
+  const s = raw.trim();
+  const aliases = contract?.legacy_mappings?.stage_a_verdict_status_aliases || {
+    go: "viable_now",
+    conditional: "viable_conditional",
+    infeasible_with_mus: "viable_via_unlock",
+    killed_human_override: "retired_by_human",
+  };
+  return aliases[s] || s;
+}
+
+export function normalizeMatrixStatus(raw, contract = null) {
+  if (typeof raw !== "string") return raw;
+  const s = raw.trim();
+  const aliases = contract?.legacy_mappings?.matrix_status_aliases || {
+    viable: "viable_now",
+    conditional: "viable_conditional",
+    not_viable: "viable_via_unlock",
+    blocked: "blocked_access",
+  };
+  return aliases[s] || s;
+}
+
+export function hasTopUnlockRequiredBanner(rawMd) {
+  const { frontmatter, body } = parseLeadingFrontmatter(String(rawMd || "").replace(/^\uFEFF/, ""));
+  if (frontmatter) {
+    for (const fmLine of frontmatter.split(/\r?\n/)) {
+      const cleanFm = fmLine.replace(/\s+#.*$/, "").trim();
+      if (/^status\s*:\s*["']?(?:conditional\s*[-—–]\s*unlock\s+required|viable_via_unlock|unlock_required|条件解锁|有条件可执行)["']?\s*$/i.test(cleanFm)) {
+        return true;
+      }
+    }
+  }
+  const preambleLines = getTopPreambleLines(body, 8);
+  const TOP_UNLOCK_RE =
+    /^(?:>\s*)?(?:[^\p{L}\p{N}\s]{1,4}\s*)?(?:Status|状态)\s*[:：]\s*(?:Conditional\s*[-—–:/]\s*Unlock\s+Required\b|有条件\s*[-—–:/]\s*需先解锁|条件解锁)/iu;
+  return preambleLines.some((l) => TOP_UNLOCK_RE.test(l.replace(/\*\*|__/g, "")));
+}
+
+export function hasTopTerminatedBanner(rawMd) {
   const { frontmatter, body } = parseLeadingFrontmatter(String(rawMd || "").replace(/^\uFEFF/, ""));
   if (frontmatter) {
     for (const fmLine of frontmatter.split(/\r?\n/)) {
@@ -347,7 +388,7 @@ function stripExclusionAndL3Lines(text) {
   let l3Level = 0;
   const L3_SKIP_LINE = /^(?:>\s*)?(?:[-*+]\s+|\d+[.)]\s+|\|\s*)?(?:[*_`\[\]\s]|[^\p{L}\p{N}\s]){0,8}L3\b/iu;
   const L3_HEADING = /^#{3,4}\s+(?:[*_`\[\]\s]|[^\p{L}\p{N}\s]){0,8}L3\b/iu;
-  const L3_DISPOSITION_SKIP = /(?:permanently\s+skipped|skipped|dropped|rejected|falsified|prohibited|deprecated|banned\s+from\s+plan|overturned|changed\s+to|replaced\s+(?:by|with)|switched\s+to|migrated\s+to|originally\s+(?:planned|considered)|永久跳过|已跳过|已证伪|放弃|严禁|禁用|不采用|不建|退役|纠偏|推翻|改为|替换为|改用|切换为|原计划)/i;
+  const L3_DISPOSITION_SKIP = /(?:permanently\s+skipped|skipped|dropped|rejected|falsified|prohibited|deprecated|banned\s+from\s+plan|overturned|changed\s+to|replaced\s+(?:by|with)|switched\s+to|migrated\s+to|originally\s+(?:planned|considered)|breaks_when|reopen_if|scoped\s+guard|parked\s+pending\s+unlock|regime[- ]blocked|unlocked_by_evidence|永久跳过|已跳过|已证伪|放弃|严禁|禁用|不采用|不建|退役|纠偏|推翻|改为|替换为|改用|切换为|原计划|条件性失效|暂存待解锁|失效边界|边界内禁用|已由实证解锁)/i;
 
   for (let idx = 0; idx < lines.length; idx++) {
     const line = lines[idx];
@@ -449,7 +490,7 @@ const STATUS_HDR = /(?:\bstatus\b|状态)/i;
 const ACTION_HDR = /(?:\b(?:action|task|deliverable|description|steps?)\b|动作|任务|交付|内容|改动|工作|具体)/i;
 const OWNERSHIP_HDR = /(?:\b(?:owner|agent)\b|分工|负责|责任)/i;
 const ACCEPTANCE_HDR = /(?:\b(?:dod|acceptance|definition\s+of\s+done|verification)\b|验收(?!负责|人|门|状态)|核验(?!负责|人|门|状态)|可观测)/i;
-const STOP_HDR = /(?:\b(?:stop|fallback|rollback|halt|abort)\b|止损|回滚|熔断|降级)/i;
+const STOP_HDR = /(?:\b(?:stop|fallback|rollback|halt|abort|pivot|unlock|pause|reopen|switch[- ]?path)\b|止损|回滚|熔断|降级|转向|切换路径|解锁门|暂存|暂停)/i;
 const EVIDENCE_LEDGER_HEADING_RE = /(?:evidence\s+ledger|证据台账|证据总账|证据清单|证据分级|\bL1\s*[–—\-~]\s*L4\b)/i;
 const L4_HEADING_RE = /(?:L4|因果|验证|复测|裁决|实验|verif|causal|experiment|decision|verdict)/i;
 const STRONG_TASK_TABLE_HEADING = /(?:task\s*list|backlog|action\s+items?|任务清单|任务总表|执行清单|\btasks?\b)/i;
@@ -595,6 +636,8 @@ export function extractL3BannedTokens(l3Entries) {
   const FILE_PATH_RE = /(?:\/|\\|\.(?:ts|tsx|js|jsx|mjs|cjs|py|md|txt|json|jsonl|yaml|yml|sh|sql|html|css|liquid|xml|csv|toml))$/i;
   const BANNED_CLAUSE_RE = /(?:falsified|deprecated|retired|banned|prohibited|skipped|dropped|rejected|overturned|removed|originally\s+(?:planned|considered)|voids?|replaces?|supersedes?|instead\s+of|do\s+not\s+use|don'?t\s+use|never\s+use|stop\s+using|不再使用|证伪|退役|禁用|严禁|禁止|跳过|放弃|推翻|废弃|纠偏|移除|原计划|替代|取代|停用|淘汰)/i;
   const EXPLICIT_REPLACEMENT_AFTER = /(?:\b(?:changed?\s+to|replaced?\s+(?:by|with)|switched?\s+to|migrated?\s+to|recommended?\s+to\s+use|use\s+.{0,40}\s+instead|instead\s+use)\b|改为|替换为|改用|切换为|推荐使用|建议改用|请用)/i;
+  const REOPEN_TAIL_SPLIT = /(?:\b(?:reopen_if|valid_when|unlocked_when|reopen\s+when|unless|except\s+when)\b|解锁条件|重开条件|恢复条件|仅当|满足以下条件可重开)/i;
+  const UNLOCKED_CLAUSE_RE = /(?:\bunlocked_by_evidence\b|status\s*[:=]\s*["']?unlocked_by_evidence|已由实证解锁)/i;
   const REPLACES_DEPRECATED_RE = /(?:`[^`]+`\s*(?:\([^)]+\)|（[^）]+）)?\s*(?:replaces?|supersedes?)\s+(?:deprecated|retired|banned|legacy|old)?\s*|use\s+`[^`]+`\s*(?:\([^)]+\)|（[^）]+）)?\s*instead\s+of\s+(?:deprecated|retired|banned|legacy|old)?\s*|改用\s*`[^`]+`\s*(?:替代|取代)\s*)/i;
   const SUBJECT_PREFIX_RE = /^(?:for|on|in|about|regarding)\s+`[^`]+`\s*[,，]\s*|(?:针对|对于|对)\s*`[^`]+`\s*(?:而言)?\s*[,，]?\s*/i;
   const PROBE_CMD_RE = /(?:verified|confirmed|probed|checked|tested|observed)\s+(?:via|with|using|by|in)\s+`[^`]+`/gi;
@@ -620,9 +663,12 @@ export function extractL3BannedTokens(l3Entries) {
       .replace(PROBE_CMD_RE, " ")
       .replace(PAREN_RECOMMENDATION_RE, " ");
 
-    // First check explicit structured directive ("Banned: `tok1`, `tok2`"), stripping any replacement tail!
+    // Skip entire entry if explicitly marked unlocked_by_evidence
+    if (UNLOCKED_CLAUSE_RE.test(entry)) continue;
+
+    // First check explicit structured directive ("Banned: `tok1`, `tok2`"), stripping replacement & reopen_if tails!
     for (const dm of entry.matchAll(/(?:\b(?:banned|forbidden|overturned)\b|禁用|禁词)\s*[:：]\s*([^\n;；。]+)/gi)) {
-      const preRep = dm[1].split(EXPLICIT_REPLACEMENT_AFTER)[0] || "";
+      const preRep = (dm[1].split(EXPLICIT_REPLACEMENT_AFTER)[0] || "").split(REOPEN_TAIL_SPLIT)[0] || "";
       for (const tm of preRep.matchAll(/`([^`]{3,64})`/g)) {
         addToken(tm[1]);
       }
@@ -630,8 +676,9 @@ export function extractL3BannedTokens(l3Entries) {
 
     const clauses = entry.split(/[;；。\n]+/);
     for (const rawClause of clauses) {
+      if (UNLOCKED_CLAUSE_RE.test(rawClause)) continue;
       if (!BANNED_CLAUSE_RE.test(rawClause)) continue;
-      let segment = rawClause.trim().replace(SUBJECT_PREFIX_RE, "");
+      let segment = (rawClause.trim().replace(SUBJECT_PREFIX_RE, "").split(REOPEN_TAIL_SPLIT)[0] || "").trim();
 
       // Pattern A: "`NewSafeAPI` replaces [deprecated] `OldBannedAPI`" / "Use `Organization` (Schema.org) instead of `LocalBusiness`"
       const repMatch = segment.match(REPLACES_DEPRECATED_RE);
@@ -656,9 +703,9 @@ export function extractL3BannedTokens(l3Entries) {
 function findL4VerdictTablesAndSections(text, tables, evidenceTableIndices, sopTableIndices) {
   const ADOPT_RE = /\b(?:adopt|keep|scale|ship|promote)\b|采纳|保留(?:放大)?|放量|推广|继续/i;
   const ITERATE_RE = /\b(?:iterate|revise|tune|adjust|tweak|refine)\b|迭代|调优|微调|调整|优化|修正/i;
-  const REJECT_RE = /\b(?:reject|kill|drop|sunset|rollback|revert|stop)\b|淘汰|放弃|砍掉|止损|下线|回滚/i;
-  const VERIF_DECISION_KW = /(?:因果|验证|复测|裁决|实验|verif|causal|experiment|decision|verdict)/i;
-  const L4_TABLE_HDR_RE = /(?:hypothesis|假设|adopt|iterate|reject|verdict|裁决|阈值|threshold|window|窗口)/i;
+  const REJECT_RE = /\b(?:reject|kill|drop|sunset|rollback|revert|stop|park|pivot|pause|unlock|reopen|freeze|halt|fallback|defer|switch[- ]?path)\b|淘汰|放弃|砍掉|止损|下线|回滚|暂停|暂存|冻结|转向|切换路径|条件解锁|重开/i;
+  const VERIF_DECISION_KW = /(?:因果|验证|复测|裁决|实验|解锁|verif|causal|experiment|decision|verdict|unlock)/i;
+  const L4_TABLE_HDR_RE = /(?:hypothesis|假设|adopt|iterate|reject|verdict|裁决|阈值|threshold|window|窗口|unlock|解锁)/i;
 
   const hasTriplet = (chunk) => ADOPT_RE.test(chunk) && ITERATE_RE.test(chunk) && REJECT_RE.test(chunk);
   const l4TableIndices = new Set();
@@ -1029,6 +1076,386 @@ function readJsonlRecordsSafe(filePath, label, errors) {
   return out;
 }
 
+function isFiniteNum(v) {
+  return typeof v === "number" && Number.isFinite(v);
+}
+
+function isNonStubText(v, minLen = 1) {
+  if (typeof v !== "string") return false;
+  const s = v.trim();
+  return s.length >= minLen && !STUB_CELL.test(s);
+}
+
+function flattenStrings(obj, out = []) {
+  if (typeof obj === "string") out.push(obj);
+  else if (Array.isArray(obj)) {
+    for (const x of obj) flattenStrings(x, out);
+  } else if (obj && typeof obj === "object") {
+    for (const v of Object.values(obj)) flattenStrings(v, out);
+  }
+  return out;
+}
+
+function buildGuardMatchers(contract) {
+  const gp = contract?.guard_patterns || {};
+  const win = typeof gp.negation_window_chars === "number" ? gp.negation_window_chars : 12;
+  const mk = (arr, flags = "i") =>
+    Array.isArray(arr) && arr.length > 0 ? new RegExp(`(?:${arr.join("|")})`, flags) : null;
+  const nakedVetoRe = mk(gp.naked_veto, "gi");
+  const negPrefixRe = mk(gp.negation_prefix, "i");
+  const vagueUnlockRe = mk(gp.vague_unlock, "i");
+  const quantAnchorRe = typeof gp.quant_anchor === "string" ? new RegExp(gp.quant_anchor, "i") : null;
+  const illegalEvasionRe = mk(gp.illegal_evasion, "i");
+  const commercialSmellRe = mk(gp.hard_prohibited_commercial_smell, "i");
+  const statuteRefRe = typeof gp.statute_ref_pattern === "string" ? new RegExp(gp.statute_ref_pattern, "i") : null;
+  const tautologicalSet = new Set(
+    (Array.isArray(gp.tautological_profit_metrics) ? gp.tautological_profit_metrics : []).map((s) => String(s).toLowerCase())
+  );
+  return {
+    win,
+    findNakedVeto(text) {
+      if (!nakedVetoRe || typeof text !== "string" || !text) return null;
+      nakedVetoRe.lastIndex = 0;
+      let m;
+      while ((m = nakedVetoRe.exec(text)) !== null) {
+        const pre = text.slice(Math.max(0, m.index - win), m.index);
+        if (!negPrefixRe || !negPrefixRe.test(pre)) return m[0];
+      }
+      return null;
+    },
+    findVagueUnlock(text) {
+      if (!vagueUnlockRe || typeof text !== "string" || !text) return null;
+      const m = text.match(vagueUnlockRe);
+      if (m && (!quantAnchorRe || !quantAnchorRe.test(text))) return m[0];
+      return null;
+    },
+    quantAnchorRe,
+    illegalEvasionRe,
+    commercialSmellRe,
+    statuteRefRe,
+    tautologicalSet,
+  };
+}
+
+export function computeMinDifficultyTier(pathObj, contract = null, maxCashUsd = null) {
+  const c = contract || loadVendoredContract().data;
+  const cal = c.difficulty_tier_calibration;
+  const order = cal.tier_order;
+  const eps = cal.zero_baseline_epsilon;
+  const smallPct = cal.small_pct_share_threshold_pct;
+  const esc = cal.escalation_rules;
+  const tierOf = (val, map) =>
+    val <= map.L1_tactical ? 0 : val <= map.L2_structural ? 1 : val <= map.L3_resource_leap ? 2 : 3;
+
+  const clauses = Array.isArray(pathObj?.clauses)
+    ? pathObj.clauses
+    : Array.isArray(pathObj?.conditions)
+      ? pathObj.conditions
+      : [];
+
+  let maxIdx = 0;
+  let l2Count = 0;
+  let ratioProd = 1.0;
+
+  for (const cl of clauses) {
+    if (!cl || typeof cl !== "object") continue;
+    const kind = cl.kind || (cl.metric !== undefined ? "quant" : "event");
+    if (kind !== "quant") continue;
+    if (!isFiniteNum(cl.baseline) || !isFiniteNum(cl.target)) continue;
+    const b = cl.baseline;
+    const t = cl.target;
+    const unit = String(cl.unit || "").trim().toLowerCase();
+    const isPct = unit === "%" || unit === "pct" || unit === "percent" || unit === "pp";
+    let ci;
+    if (Math.abs(b) <= eps || (isPct && Math.abs(b) < smallPct)) {
+      ci = tierOf(Math.abs(t - b), cal.zero_baseline_delta_pp_max);
+    } else if (b > 0 && t > 0) {
+      const r = Math.max(t / b, b / t);
+      ratioProd *= r;
+      ci = tierOf(r, cal.positive_ratio_max);
+    } else if (isPct) {
+      ci = tierOf(Math.abs(t - b), cal.zero_baseline_delta_pp_max);
+    } else {
+      ci = 3;
+    }
+    if (ci > maxIdx) maxIdx = ci;
+    if (ci >= 1) l2Count++;
+  }
+
+  if (isFiniteNum(pathObj?.est_unlock_cost_usd) && isFiniteNum(maxCashUsd) && maxCashUsd > eps) {
+    const capIdx = tierOf(pathObj.est_unlock_cost_usd / maxCashUsd, cal.capital_mult_max);
+    if (capIdx > maxIdx) maxIdx = capIdx;
+  }
+  if (isFiniteNum(pathObj?.est_unlock_days)) {
+    const dIdx = tierOf(pathObj.est_unlock_days, cal.unlock_days_max);
+    if (dIdx > maxIdx) maxIdx = dIdx;
+  }
+  if (pathObj?.requires_c_hard_relaxation === true) {
+    const floorIdx = order.indexOf(esc.c_hard_relaxation_min_tier);
+    if (floorIdx > maxIdx) maxIdx = floorIdx;
+  }
+
+  if (ratioProd > esc.joint_ratio_product_l4_min) {
+    maxIdx = 3;
+  } else if (l2Count >= esc.min_l2_clauses_for_bump || ratioProd > esc.joint_ratio_product_bump_min) {
+    maxIdx = Math.min(3, maxIdx + 1);
+  }
+
+  if (esc.precedent_required_for_tiers.includes(order[maxIdx]) && !isNonStubText(pathObj?.precedent_or_counterexample, 4)) {
+    maxIdx = Math.min(3, maxIdx + esc.missing_precedent_bump_levels);
+  }
+  return order[maxIdx];
+}
+
+export function validateConditionEnvelope(env, contract, ctx, errors, opts = {}) {
+  const g = buildGuardMatchers(contract);
+  const allowedCats = new Set(contract.enums.hard_prohibited_category);
+  const allowedTiers = new Set(contract.enums.difficulty_tier);
+  const tierOrder = contract.difficulty_tier_calibration.tier_order;
+  const allowedPreStatus = new Set(contract.enums.precondition_status);
+  const allowedScopes = new Set(contract.enums.envelope_scope);
+  const allowedOps = new Set(contract.condition_envelope_contract.allowed_comparators);
+  const allowedViability = new Set(contract.enums.viability_state);
+
+  if (!env || typeof env !== "object" || Array.isArray(env)) {
+    errors.push(`${ctx}: condition_envelope must be a JSON object.`);
+    return { hasUnmetPrecondition: false, pathCount: 0, isHardProhibited: false };
+  }
+
+  if (env.envelope_scope !== undefined && !allowedScopes.has(env.envelope_scope)) {
+    errors.push(`${ctx}: invalid envelope_scope "${env.envelope_scope}".`);
+  }
+  if (env.envelope_scope === "factual_errata") {
+    return { hasUnmetPrecondition: false, pathCount: 0, isHardProhibited: false };
+  }
+
+  const rawVs = env.viability_state ?? opts.canonicalVerdict ?? null;
+  const vs = rawVs ? normalizeVerdictStatus(String(rawVs), contract) : null;
+  if (env.viability_state !== undefined && !allowedViability.has(vs)) {
+    errors.push(`${ctx}: invalid viability_state "${env.viability_state}".`);
+  }
+
+  const hpSpec = env.hard_prohibited_spec ?? opts.hardProhibitedSpec ?? null;
+  const paths = Array.isArray(env.sufficient_unlock_paths)
+    ? env.sufficient_unlock_paths
+    : Array.isArray(opts.fallbackPaths)
+      ? opts.fallbackPaths
+      : [];
+
+  if (vs === "hard_prohibited" || hpSpec != null) {
+    if (!hpSpec || typeof hpSpec !== "object") {
+      errors.push(`${ctx}: ERR_MISCLASSIFIED_HARD_PROHIBITED: hard_prohibited requires hard_prohibited_spec object.`);
+      return { hasUnmetPrecondition: false, pathCount: 0, isHardProhibited: true };
+    }
+    if (!allowedCats.has(hpSpec.category)) {
+      errors.push(`${ctx}: ERR_MISCLASSIFIED_HARD_PROHIBITED: category "${hpSpec.category}" not in closed 5-value whitelist.`);
+    }
+    const statuteStr = Array.isArray(hpSpec.statute_or_law_ref)
+      ? hpSpec.statute_or_law_ref.join("; ")
+      : String(hpSpec.statute_or_law_ref || "");
+    if (!isNonStubText(statuteStr, 4) || (g.statuteRefRe && !g.statuteRefRe.test(statuteStr))) {
+      errors.push(`${ctx}: ERR_MISCLASSIFIED_HARD_PROHIBITED: missing concrete statute_or_law_ref citation.`);
+    }
+    const reasonStr = String(hpSpec.reason || hpSpec.summary || "");
+    if (
+      g.commercialSmellRe &&
+      g.commercialSmellRe.test(reasonStr) &&
+      !/(?:counterfeit|fraud|sanction|embargo|narcotic|weapon|lethal|toxic|forge|smuggl|假货|仿牌|走私|欺诈|伪造|违禁|制裁|毒|致死|conservation|thermodynamic)/i.test(reasonStr)
+    ) {
+      errors.push(`${ctx}: ERR_MISCLASSIFIED_HARD_PROHIBITED: commercial/margin issue cannot be placed in hard_prohibited.`);
+    }
+    if (paths.length > 0) {
+      errors.push(`${ctx}: ERR_ILLEGAL_UNLOCK_ATTEMPT: hard_prohibited must have empty sufficient_unlock_paths[].`);
+    }
+    const cab = hpSpec.compliant_alternative_boundary;
+    const validCab =
+      isNonStubText(cab, 12) ||
+      (Array.isArray(cab) && cab.length > 0) ||
+      (cab &&
+        typeof cab === "object" &&
+        isNonStubText(cab.lawful_adjacent_scope, 6) &&
+        isNonStubText(cab.jurisdictional_boundary, 4));
+    if (!validCab) {
+      errors.push(`${ctx}: ERR_ILLEGAL_UNLOCK_ATTEMPT: hard_prohibited requires non-empty compliant_alternative_boundary.`);
+    }
+    return { hasUnmetPrecondition: false, pathCount: 0, isHardProhibited: true };
+  }
+
+  const preconds = Array.isArray(env.preconditions) ? env.preconditions : [];
+  let hasUnmetPrecondition = false;
+  for (let i = 0; i < preconds.length; i++) {
+    const pc = preconds[i];
+    if (!pc || typeof pc !== "object") {
+      errors.push(`${ctx}.preconditions[${i}]: must be an object.`);
+      continue;
+    }
+    const st = pc.status || "unmet";
+    if (!allowedPreStatus.has(st)) {
+      errors.push(`${ctx}.preconditions[${i}]: invalid status "${st}".`);
+    }
+    if ((pc.gate || "must_hold_before_spend") === "must_hold_before_spend" && (st === "unmet" || st === "unverified" || st === "blocked_access")) {
+      hasUnmetPrecondition = true;
+    }
+  }
+
+  const necs = Array.isArray(env.necessary_conditions) ? env.necessary_conditions : [];
+  for (let i = 0; i < necs.length; i++) {
+    const nc = necs[i];
+    if (!nc || typeof nc !== "object") continue;
+    if (!isNonStubText(nc.scope, 2)) {
+      errors.push(`${ctx}.necessary_conditions[${i}]: missing mandatory "scope" field.`);
+    }
+  }
+
+  const bcs = Array.isArray(env.boundary_conditions) ? env.boundary_conditions : [];
+  if (vs === "viable_via_unlock" && !opts.allowLegacyMusFallback) {
+    if (bcs.length === 0 || preconds.length === 0 || necs.length === 0 || paths.length === 0) {
+      errors.push(`${ctx}: ERR_NAKED_VETO: viable_via_unlock requires >=1 boundary_condition, precondition, necessary_condition, and sufficient_unlock_path.`);
+    }
+  }
+  if (vs !== "retired_by_human" && paths.length === 0 && !opts.allowLegacyMusFallback && opts.summaryText) {
+    const vh = g.findNakedVeto(opts.summaryText);
+    if (vh) {
+      errors.push(`${ctx}: ERR_NAKED_VETO: unnegated veto phrase "${vh}" without sufficient_unlock_paths[].`);
+    }
+  }
+
+  const pt = env.profit_target && typeof env.profit_target === "object" ? env.profit_target : null;
+  const targetMargin = pt && pt.metric === "net_margin_pct" && isFiniteNum(pt.target) ? pt.target : null;
+  const maxCash = isFiniteNum(env.max_cash_usd) ? env.max_cash_usd : opts.maxCashUsd ?? null;
+
+  for (let i = 0; i < paths.length; i++) {
+    const p = paths[i];
+    const pctx = `${ctx}.sufficient_unlock_paths[${i}]`;
+    if (!p || typeof p !== "object") {
+      errors.push(`${pctx}: must be an object.`);
+      continue;
+    }
+    if (g.illegalEvasionRe) {
+      for (const s of flattenStrings(p)) {
+        const eh = s.match(g.illegalEvasionRe);
+        if (eh) {
+          errors.push(`${pctx}: ERR_ILLEGAL_UNLOCK_ATTEMPT: illegal evasion token "${eh[0]}".`);
+          break;
+        }
+      }
+    }
+    const clauses = Array.isArray(p.clauses) ? p.clauses : Array.isArray(p.conditions) ? p.conditions : [];
+    if (clauses.length === 0) {
+      errors.push(`${pctx}: ERR_VAGUE_UNLOCK: unlock path requires non-empty clauses[].`);
+      continue;
+    }
+    const qMetrics = [];
+    let hasEvent = false;
+    for (let ci = 0; ci < clauses.length; ci++) {
+      const cl = clauses[ci];
+      const cctx = `${pctx}.clauses[${ci}]`;
+      if (typeof cl === "string") {
+        const vg = g.findVagueUnlock(cl);
+        if (vg) errors.push(`${cctx}: ERR_VAGUE_UNLOCK: unanchored vague slogan "${vg}".`);
+        else if ((!g.quantAnchorRe || !g.quantAnchorRe.test(cl)) && cl.trim().length < 12) {
+          errors.push(`${cctx}: ERR_VAGUE_UNLOCK: clause lacks numeric anchor or concrete detail.`);
+        }
+        continue;
+      }
+      if (!cl || typeof cl !== "object") {
+        errors.push(`${cctx}: ERR_VAGUE_UNLOCK: invalid clause entry.`);
+        continue;
+      }
+      const kind = cl.kind || (cl.metric !== undefined ? "quant" : "event");
+      if (kind === "quant") {
+        const okBase = isFiniteNum(cl.baseline) || cl.baseline === "unknown_needs_probe";
+        if (!isNonStubText(cl.metric, 2) || !allowedOps.has(cl.op) || !okBase || !isFiniteNum(cl.target) || !isNonStubText(cl.unit, 1)) {
+          errors.push(`${cctx}: ERR_VAGUE_UNLOCK: quant clause requires metric, op, baseline, target, and unit.`);
+        } else if (isFiniteNum(cl.baseline) && cl.baseline === cl.target) {
+          errors.push(`${cctx}: ERR_VAGUE_UNLOCK: quant target cannot equal baseline (${cl.baseline}).`);
+        } else {
+          qMetrics.push(String(cl.metric).trim().toLowerCase());
+        }
+      } else if (kind === "event") {
+        hasEvent = true;
+        if (!isNonStubText(cl.artifact, 12) || !isNonStubText(cl.verifiable_check, 8)) {
+          errors.push(`${cctx}: ERR_VAGUE_UNLOCK: event clause requires concrete artifact (>=12 chars) and verifiable_check (>=8 chars).`);
+        } else {
+          const vg = g.findVagueUnlock(cl.artifact) || g.findVagueUnlock(cl.verifiable_check);
+          if (vg) errors.push(`${cctx}: ERR_VAGUE_UNLOCK: vague slogan "${vg}" inside event clause.`);
+        }
+      } else {
+        errors.push(`${cctx}: ERR_VAGUE_UNLOCK: unknown clause kind "${kind}".`);
+      }
+    }
+    if (qMetrics.length > 0 && !hasEvent && qMetrics.every((m) => g.tautologicalSet.has(m))) {
+      errors.push(`${pctx}: ERR_TAUTOLOGICAL_UNLOCK: path only restates profit metric(s) [${qMetrics.join(", ")}].`);
+    }
+    if (hasEvent) {
+      const pr = p.first_unlock_probe;
+      const okProbe =
+        isNonStubText(pr, 12) ||
+        (pr &&
+          typeof pr === "object" &&
+          isNonStubText(pr.action, 6) &&
+          isFiniteNum(pr.cost_usd) &&
+          pr.cost_usd >= 0 &&
+          isFiniteNum(pr.days) &&
+          pr.days > 0 &&
+          isNonStubText(pr.pass_rule, 3) &&
+          isNonStubText(pr.stop_rule, 3));
+      if (!okProbe) {
+        errors.push(`${pctx}: ERR_VAGUE_UNLOCK: event clause requires concrete first_unlock_probe.`);
+      }
+    }
+    if (p.requires_c_hard_relaxation === true) {
+      const vc = Array.isArray(p.violated_c_hard_ids)
+        ? p.violated_c_hard_ids
+        : Array.isArray(p.relaxed_c_hard_ids)
+          ? p.relaxed_c_hard_ids
+          : [];
+      if (vc.length === 0) {
+        errors.push(`${pctx}: ERR_SILENT_C_HARD_BYPASS: requires_c_hard_relaxation=true requires violated_c_hard_ids[].`);
+      }
+    }
+    const peq = p.profit_equation ?? p.post_unlock_profit;
+    if (targetMargin !== null && peq && typeof peq === "object" && isFiniteNum(peq.net_margin_pct) && peq.net_margin_pct < targetMargin) {
+      errors.push(`${pctx}: ERR_UNLOCK_MATH_SHORTFALL: post-unlock net_margin_pct ${peq.net_margin_pct}% < profit_target ${targetMargin}%.`);
+    }
+    if (p.difficulty_tier !== undefined) {
+      if (!allowedTiers.has(p.difficulty_tier)) {
+        errors.push(`${pctx}: invalid difficulty_tier "${p.difficulty_tier}".`);
+      } else {
+        const minTier = computeMinDifficultyTier(p, contract, maxCash);
+        if (tierOrder.indexOf(p.difficulty_tier) < tierOrder.indexOf(minTier)) {
+          errors.push(`${pctx}: ERR_DIFFICULTY_UNDERSTATED: declared "${p.difficulty_tier}" < computed minimum "${minTier}".`);
+        }
+      }
+    }
+  }
+
+  if (vs === "viable_now") {
+    const bg = env.baseline_gap ?? env.baseline_reality;
+    if (isFiniteNum(bg) && bg < 0) {
+      errors.push(`${ctx}: ERR_FAKE_GREENLIGHT: viable_now forbidden when baseline_gap=${bg} < 0.`);
+    } else if (bg && typeof bg === "object") {
+      if ((isFiniteNum(bg.gap_to_target) && bg.gap_to_target < 0) || (isFiniteNum(bg.unit_cm_usd) && bg.unit_cm_usd < 0)) {
+        errors.push(`${ctx}: ERR_FAKE_GREENLIGHT: viable_now forbidden with negative baseline gap/unit CM.`);
+      }
+    }
+    if (hasUnmetPrecondition) {
+      errors.push(`${ctx}: ERR_FAKE_GREENLIGHT: viable_now forbidden with unmet/unverified must_hold_before_spend precondition.`);
+    }
+    if (env.red_lines_clear === false) {
+      errors.push(`${ctx}: ERR_FAKE_GREENLIGHT: viable_now forbidden when red_lines_clear=false.`);
+    }
+    if (env.relies_on_unverified_unlock === true) {
+      errors.push(`${ctx}: ERR_FAKE_GREENLIGHT: viable_now forbidden while relying on unverified unlock path.`);
+    }
+    if (env.requires_c_hard_relaxation === true && !isNonStubText(env.human_anchor_amendment_id, 2)) {
+      errors.push(`${ctx}: ERR_FAKE_GREENLIGHT: viable_now requires human_anchor_amendment_id for c_hard relaxation (ERR_SILENT_C_HARD_BYPASS).`);
+    }
+  }
+
+  return { hasUnmetPrecondition, pathCount: paths.length, isHardProhibited: false };
+}
+
 /**
  * Validate plain-text execution_handoff.v1.json + JSONL snapshots (ZERO SQLite dependency!).
  * Verifies vendored epistemic-contract.v2 enums, anchor_sha256, reopen_triggers.v1, and detects
@@ -1065,7 +1492,8 @@ export function validateHandoffBundle(handoffPath, planText = "", workspaceDir =
 
   const verdict = handoff.stage_a_verdict || {};
   const allowedVerdicts = new Set(contract.enums.stage_a_verdict_status);
-  if (!allowedVerdicts.has(verdict.status)) {
+  const canonicalVerdict = normalizeVerdictStatus(verdict.status, contract);
+  if (!allowedVerdicts.has(canonicalVerdict)) {
     errors.push(`HANDOFF_INVALID_VERDICT_STATUS: "${verdict.status}" not in epistemic-contract.v2.`);
   }
   if (verdict.tier && !Object.prototype.hasOwnProperty.call(contract.tiers, verdict.tier)) {
@@ -1080,8 +1508,11 @@ export function validateHandoffBundle(handoffPath, planText = "", workspaceDir =
     if (sel.channel_profile && !contract.channel_profiles.includes(sel.channel_profile)) {
       errors.push(`HANDOFF_INVALID_CHANNEL_PROFILE: "${sel.channel_profile}" not in Phase A channel_profiles.`);
     }
-    if (sel.matrix_status && !contract.enums.matrix_status.includes(sel.matrix_status)) {
-      errors.push(`HANDOFF_INVALID_MATRIX_STATUS: "${sel.matrix_status}" not in epistemic-contract.v2.`);
+    if (sel.matrix_status) {
+      const normMatrix = normalizeMatrixStatus(sel.matrix_status, contract);
+      if (!contract.enums.matrix_status.includes(normMatrix)) {
+        errors.push(`HANDOFF_INVALID_MATRIX_STATUS: "${sel.matrix_status}" not in epistemic-contract.v2.`);
+      }
     }
   }
 
@@ -1163,14 +1594,33 @@ export function validateHandoffBundle(handoffPath, planText = "", workspaceDir =
     }
   }
 
-  if (Array.isArray(handoff.l3_banned_tokens)) {
-    for (const item of handoff.l3_banned_tokens) {
-      const tok = typeof item === "string" ? item.trim() : typeof item?.token === "string" ? item.token.trim() : "";
-      if (tok.length >= 2) l3Tokens.push(tok);
+  const evIdSet = new Set(evRows.map((e) => String(e.id || "").trim()).filter(Boolean));
+  const rawTokenSources = [
+    ...(Array.isArray(handoff.l3_banned_tokens) ? handoff.l3_banned_tokens : []),
+    ...(Array.isArray(handoff.scoped_l3_tokens) ? handoff.scoped_l3_tokens : []),
+  ];
+  const unlockedTokens = new Set();
+  for (const item of rawTokenSources) {
+    if (item && typeof item === "object" && item.status === "unlocked_by_evidence") {
+      const tok = typeof item.token === "string" ? item.token.trim() : "";
+      const hasEvRef = typeof item.unlock_evidence_id === "string" && item.unlock_evidence_id.trim().length > 0;
+      const hasRevRef = typeof item.unlocked_by_rev === "number" && Number.isInteger(item.unlocked_by_rev) && item.unlocked_by_rev > 0;
+      if (!hasEvRef && !hasRevRef) {
+        errors.push(`HANDOFF_INVALID_SCOPED_L3: unlocked token "${tok || "?"}" requires unlock_evidence_id or unlocked_by_rev.`);
+      } else if (hasEvRef && evIdSet.size > 0 && !evIdSet.has(item.unlock_evidence_id.trim())) {
+        errors.push(`HANDOFF_INVALID_SCOPED_L3: unlocked token "${tok || "?"}" references unknown evidence "${item.unlock_evidence_id}".`);
+      } else if (tok) {
+        unlockedTokens.add(tok.toLowerCase());
+      }
     }
   }
+  for (const item of rawTokenSources) {
+    if (item && typeof item === "object" && item.status === "unlocked_by_evidence") continue;
+    const tok = typeof item === "string" ? item.trim() : typeof item?.token === "string" ? item.token.trim() : "";
+    if (tok.length >= 2 && !unlockedTokens.has(tok.toLowerCase())) l3Tokens.push(tok);
+  }
 
-  // Optional reopen_triggers.v1 validation
+  // Optional reopen_triggers.v1 validation (supports v2.1 bidirectional direction!)
   if (typeof handoff.reopen_triggers_path === "string" && handoff.reopen_triggers_path.trim()) {
     const rtFile = resolveSnap(handoff.reopen_triggers_path, "reopen_triggers_path");
     if (rtFile) {
@@ -1186,9 +1636,11 @@ export function validateHandoffBundle(handoffPath, planText = "", workspaceDir =
           errors.push(`HANDOFF_INVALID_REOPEN_TRIGGERS: triggers must be an array.`);
         } else {
           const validLevels = new Set(["L1_task", "L2_module", "L3_foundation"]);
+          const validDirs = new Set(contract.enums.reopen_direction || ["conflict_breach", "precondition_unlocked"]);
           for (const t of rt.triggers) {
-            if (!t?.trigger_id || !Array.isArray(t?.source_claim_ids) || !t?.metric || !validLevels.has(t?.blast_radius_level)) {
-              errors.push(`HANDOFF_INVALID_REOPEN_TRIGGER_ROW: trigger "${t?.trigger_id || "?"}" missing required fields or invalid blast_radius_level.`);
+            const dirOk = t?.direction === undefined || validDirs.has(t.direction);
+            if (!t?.trigger_id || !Array.isArray(t?.source_claim_ids) || !t?.metric || !validLevels.has(t?.blast_radius_level) || !dirOk) {
+              errors.push(`HANDOFF_INVALID_REOPEN_TRIGGER_ROW: trigger "${t?.trigger_id || "?"}" missing required fields or invalid blast_radius_level/direction.`);
             }
           }
         }
@@ -1263,6 +1715,68 @@ export function validateHandoffBundle(handoffPath, planText = "", workspaceDir =
         }
       : null;
 
+  // v2.1 condition_envelope / anti-veto / anti-sycophancy validation
+  const envObj = handoff.condition_envelope ?? verdict.condition_envelope ?? null;
+  const topPaths = Array.isArray(handoff.sufficient_unlock_paths)
+    ? handoff.sufficient_unlock_paths
+    : Array.isArray(verdict.sufficient_unlock_paths)
+      ? verdict.sufficient_unlock_paths
+      : null;
+  const hpSpecTop = handoff.hard_prohibited_spec ?? verdict.hard_prohibited_spec ?? null;
+  const summaryText = [verdict.summary, verdict.reason, mus?.summary].filter((x) => typeof x === "string").join(" ");
+  let envMeta = { hasUnmetPrecondition: false, pathCount: 0, isHardProhibited: canonicalVerdict === "hard_prohibited" };
+
+  if (envObj != null) {
+    envMeta = validateConditionEnvelope(envObj, contract, "handoff.condition_envelope", errors, {
+      canonicalVerdict,
+      fallbackPaths: topPaths,
+      hardProhibitedSpec: hpSpecTop,
+      summaryText,
+      allowLegacyMusFallback: Boolean(verdict.status === "infeasible_with_mus" && musChecks?.hasRelaxations),
+    });
+  } else if (canonicalVerdict === "hard_prohibited" || hpSpecTop != null) {
+    envMeta = validateConditionEnvelope(
+      { viability_state: "hard_prohibited", hard_prohibited_spec: hpSpecTop, sufficient_unlock_paths: topPaths || [] },
+      contract,
+      "handoff.stage_a_verdict",
+      errors,
+      { canonicalVerdict, summaryText }
+    );
+  } else if (canonicalVerdict === "viable_via_unlock") {
+    if (Array.isArray(topPaths) && topPaths.length > 0) {
+      envMeta = validateConditionEnvelope(
+        {
+          viability_state: "viable_via_unlock",
+          boundary_conditions: mus?.binding_constraints || [],
+          preconditions: [{ id: "PC-LEGACY", requirement: "Verify anchor unlock threshold", status: "unmet" }],
+          necessary_conditions: [{ id: "NC-LEGACY", scope: sel?.channel_profile || "generic_custom" }],
+          sufficient_unlock_paths: topPaths,
+        },
+        contract,
+        "handoff.sufficient_unlock_paths",
+        errors,
+        { canonicalVerdict, summaryText, allowLegacyMusFallback: true }
+      );
+      envMeta.hasUnmetPrecondition = true;
+    } else if (!musChecks?.hasRelaxations) {
+      errors.push(
+        `ERR_NAKED_VETO: "${verdict.status}" handoff requires condition_envelope with sufficient_unlock_paths[] (or legacy mus_infeasibility_proof relaxations).`
+      );
+    } else {
+      envMeta.hasUnmetPrecondition = true;
+    }
+  } else if (canonicalVerdict === "viable_now") {
+    if (sel && typeof sel === "object" && isFiniteNum(sel.unit_cm_pct) && sel.unit_cm_pct < 0) {
+      errors.push(`ERR_FAKE_GREENLIGHT: viable_now forbidden when selected_hypothesis.unit_cm_pct=${sel.unit_cm_pct}% < 0.`);
+    }
+    if (sel && typeof sel === "object" && sel.red_lines_clear === false) {
+      errors.push(`ERR_FAKE_GREENLIGHT: viable_now forbidden when selected_hypothesis.red_lines_clear=false.`);
+    }
+    if (computedCounters.unresolved_fatal > 0) {
+      errors.push(`ERR_FAKE_GREENLIGHT: viable_now forbidden with ${computedCounters.unresolved_fatal} unresolved fatal challenge(s).`);
+    }
+  }
+
   // Deduplicate any repeated error lines
   const uniqErrors = [...new Set(errors)];
   return {
@@ -1270,9 +1784,14 @@ export function validateHandoffBundle(handoffPath, planText = "", workspaceDir =
     errors: uniqErrors,
     warnings,
     l3Tokens: [...new Set(l3Tokens)],
+    unlockedTokens: [...unlockedTokens],
     counters: computedCounters,
-    verdictStatus: verdict.status,
+    verdictStatus: canonicalVerdict,
+    rawVerdictStatus: verdict.status,
     musChecks,
+    hasUnmetPrecondition: envMeta.hasUnmetPrecondition,
+    hasConditionEnvelope: Boolean(envObj),
+    unlockPathCount: envMeta.pathCount,
   };
 }
 
@@ -1773,6 +2292,7 @@ export function validatePlanContent(rawText, tier, options = {}) {
     ? validateHandoffBundle(options.handoffPath, withoutBom, options?.workspaceDir || null)
     : null;
   const isTerminatedHandoff = Boolean(preHandoff && TERMINATED_VERDICT_STATUSES.has(preHandoff.verdictStatus));
+  const isUnlockHandoff = Boolean(preHandoff && UNLOCK_VERDICT_STATUSES.has(preHandoff.verdictStatus));
   const minLen = isTerminatedHandoff ? 220 : resolvedTier === "deep" ? 2500 : resolvedTier === "standard" ? 900 : 220;
   if (len < minLen) {
     errors.push(`TOO_SHORT: document is ${len} non-code chars (minimum for tier "${resolvedTier}" is ${minLen}).`);
@@ -1833,44 +2353,81 @@ export function validatePlanContent(rawText, tier, options = {}) {
       errors.push(`FAKE_GO_ON_TERMINATED: terminated brief for "${preHandoff.verdictStatus}" cannot declare live Status/Verdict GO.`);
     }
     if (
-      !/(?:^|\n)#{1,4}\s+[^\n]*(?:MUS|Minimal\s+Unsatisfiable|Infeasibility|Termination\s+Proof|Kill\s+Rationale|Contradiction|不可行|终止证明|终止原因|矛盾证明)/i.test(
+      !/(?:^|\n)#{1,4}\s+[^\n]*(?:Prohibition|Termination\s+Proof|Kill\s+Rationale|Retirement|MUS|Infeasibility|Contradiction|禁止依据|终止证明|终止原因|归档原因)/i.test(
         text
       )
     ) {
       errors.push(
-        `MISSING_TERMINATION_PROOF: terminated brief for "${preHandoff.verdictStatus}" requires a MUS / Infeasibility / Termination Proof section.`
+        `MISSING_TERMINATION_PROOF: terminated brief for "${preHandoff.verdictStatus}" requires a Prohibition / Termination Proof section.`
       );
     }
-    if (preHandoff.verdictStatus === "infeasible_with_mus" && preHandoff.musChecks) {
-      if (preHandoff.musChecks.hasBindingConstraints && !/(?:Binding\s+Constraints?|约束冲突|绑定约束)/i.test(text)) {
-        errors.push(`MISSING_MUS_BINDING_CONSTRAINTS: infeasible_with_mus brief omits binding constraints present in handoff.`);
+    if (preHandoff.verdictStatus === "hard_prohibited") {
+      if (!/(?:Prohibition\s+Category|Category|禁止类别)\s*(?:\*\*|__)?\s*[:：]\s*(?:\*\*|__)?`?(?:illegal|severe_safety_harm|fraud|sanctions|physical_conservation_law)`?/i.test(text)) {
+        errors.push(`ERR_MISCLASSIFIED_HARD_PROHIBITED: hard_prohibited brief must state one of the 5 canonical prohibition categories.`);
       }
-      if (preHandoff.musChecks.hasContradiction && !/(?:Contradiction(?:\s+Proof)?|矛盾证明|冲突公式)/i.test(text)) {
-        errors.push(`MISSING_MUS_CONTRADICTION: infeasible_with_mus brief omits contradiction proof present in handoff.`);
-      }
-      if (preHandoff.musChecks.hasRelaxations) {
-        const hasRelaxHeading = /(?:(?:Ranked\s+)?Minimal\s+Relaxations?|最小松弛)/i.test(text);
-        const hasRelaxRows =
-          tables.some(
-            (t) =>
-              t.rows.length > 0 &&
-              /(?:relax|constraint|delta|松弛|约束|调整)/i.test(`${t.headers.join(" ")} ${t.heading || ""}`)
-          ) || /(?:Minimal\s+Relaxations?|最小松弛)[^\n]*\n+(?:\s*(?:[-*+]|\d+[.)])\s+\S)/i.test(text);
-        if (!hasRelaxHeading || !hasRelaxRows) {
-          errors.push(`MISSING_MUS_RELAXATIONS: infeasible_with_mus brief omits minimal relaxations table/items present in handoff.`);
-        }
+      if (!/(?:^|\n)#{1,4}\s+[^\n]*(?:Compliant|Jurisdictional|Lawful\s+Adjacent).{0,32}(?:Alternative|Boundary)|合规替代边界|合法边界/i.test(text)) {
+        errors.push(`MISSING_COMPLIANT_ALTERNATIVE_BOUNDARY: hard_prohibited brief must include a Compliant / Jurisdictional Alternative Boundary section.`);
       }
     }
     if (
-      !/(?:Minimal\s+Relaxations?|Wind[- ]?Down|Hard\s+Stop|Relaxation\s+Probes?|最小松弛|止损退出|硬停止|停止执行)/i.test(
+      !/(?:Minimal\s+Relaxations?|Wind[- ]?Down|Hard\s+Stop|Compliant|Relaxation\s+Probes?|最小松弛|止损退出|硬停止|停止执行|合规替代)/i.test(
         text
       )
     ) {
       errors.push(
-        `MISSING_RELAXATIONS_OR_WINDDOWN: terminated brief must include Minimal Relaxations or Wind-Down / Hard Stop guidance.`
+        `MISSING_RELAXATIONS_OR_WINDDOWN: terminated brief must include Wind-Down / Hard Stop or Compliant Alternative guidance.`
       );
     }
   } else {
+  if (isUnlockHandoff) {
+    if (hasTopTerminatedBanner(withoutBom)) {
+      errors.push(
+        `ERR_NAKED_VETO: handoff verdict "${preHandoff.rawVerdictStatus || preHandoff.verdictStatus}" must compile a "Status: Conditional — Unlock Required" blueprint, not a "Terminated / Archived" tombstone.`
+      );
+    } else if (!hasTopUnlockRequiredBanner(withoutBom)) {
+      errors.push(
+        `UNLOCK_PLAN_MISSING_BANNER: viable_via_unlock blueprint requires top "> **Status: Conditional — Unlock Required**" banner.`
+      );
+    }
+    if (/^(?:>\s*)?(?:\*\*|__)?(?:Status|Verdict|结论)(?:\*\*|__)?\s*[:：]\s*(?:\*\*|__)?`?(?:GO|viable_now)\b/im.test(text)) {
+      errors.push(`ERR_FAKE_GREENLIGHT: viable_via_unlock blueprint cannot declare live Status/Verdict GO or viable_now.`);
+    }
+    if (!/(?:BASELINE\s+DEFICIT|DO\s+NOT\s+SCALE\s+DIRECTLY|baseline\s+gap|基线亏损|基线缺口|未达盈利目标)/i.test(text)) {
+      errors.push(`ERR_FAKE_GREENLIGHT: viable_via_unlock blueprint must display an honest baseline deficit notice.`);
+    }
+    if (!/(?:边界条件|Boundary\s+Conditions?)/i.test(text)) {
+      errors.push(`MISSING_BOUNDARY_CONDITIONS: viable_via_unlock blueprint requires a Boundary Conditions (边界条件) checklist/table.`);
+    }
+    if (!/(?:前置条件|Preconditions?)/i.test(text)) {
+      errors.push(`MISSING_PRECONDITIONS: viable_via_unlock blueprint requires a Preconditions (前置条件) checklist/table.`);
+    }
+    if (!/(?:必要条件|Necessary\s+Conditions?)/i.test(text)) {
+      errors.push(`MISSING_NECESSARY_CONDITIONS: viable_via_unlock blueprint requires a Necessary Conditions (必要条件) checklist/table.`);
+    }
+    const hasUnlockPathTable = tables.some(
+      (t) =>
+        t.rows.length > 0 &&
+        /(?:unlock\s+path|multi[- ]?path|profit|relax|difficulty|解锁路径|盈利路径|最小松弛)/i.test(
+          `${t.headers.join(" ")} ${t.heading || ""}`
+        )
+    );
+    if (!hasUnlockPathTable) {
+      errors.push(`MISSING_UNLOCK_PATHS: viable_via_unlock blueprint requires a non-empty Multi-Path Profit Unlock table.`);
+    }
+    if (preHandoff.musChecks?.hasContradiction && !/(?:Contradiction(?:\s+Proof)?|矛盾证明|冲突公式)/i.test(text)) {
+      errors.push(`MISSING_MUS_CONTRADICTION: viable_via_unlock blueprint omits contradiction proof present in handoff.`);
+    }
+    const hasPhase1Lock = /(?:HARD[- ]?LOCKED|\[LOCKED\b|LOCKED\s*[—–\-:]|live\s+(?:production\/scale\s+|scale\s+)?spend\s+(?:is\s+)?(?:HARD[- ]?)?LOCKED|未解锁前锁定|锁定待前置|前置条件.*满足后方可)/i.test(text);
+    const hasPrematureScaleSpend = findUnnegatedPatternMatch(
+      text,
+      /(?:place\s+full\s+production\s+PO\s+now|launch\s+full[- ]?scale\s+ads\s+immediately|scale\s+budget\s+immediately|立即大货下单|直接全量投放|跳过前置条件直接上线)/i
+    );
+    if (!hasPhase1Lock || hasPrematureScaleSpend) {
+      errors.push(
+        `ERR_UNMET_PRECONDITION_SPEND: viable_via_unlock blueprint must keep live production/scale spend LOCKED pending Phase 0 precondition probes (no premature scale spend).`
+      );
+    }
+  }
   if (resolvedTier === "standard" || resolvedTier === "deep") {
     const missing = ["L1", "L2", "L3", "L4"].filter((lvl) => !evidenceTiers.has(lvl));
     if (missing.length > 0) {
@@ -1936,12 +2493,12 @@ export function validatePlanContent(rawText, tier, options = {}) {
 
   const { validL4Found, l4HasNumericThresholds, l4TableIndices } = findL4VerdictTablesAndSections(text, tables, evidenceTableIndices, sopTableIndices);
 
-  const STOP_INLINE_MARKER = /(?:止损|回滚|熔断|降级|暂停|冻结|先查.{0,12}再定|零主题风险|零线上风险|预览确认再推|\b(?:stop|fallback|rollback|halt|abort|revert)\b)/i;
+  const STOP_INLINE_MARKER = /(?:止损|回滚|熔断|降级|暂停|冻结|转向|切换路径|解锁门|暂存|先查.{0,12}再定|零主题风险|零线上风险|预览确认再推|\b(?:stop|fallback|rollback|halt|abort|revert|pivot|unlock|pause|reopen|switch[- ]?path)\b)/i;
   const TASK_ID_CELL = /^(?:#?\d+(?:\.\d+)*|[A-Z]{1,4}[-_.]?\d+(?:[-_.]\d+)*|(?:Phase|Step|Task|任务)\s*\d+(?:[-_.]\d+)*)(?:\s*(?:[·\-:]\s*\S.*|\([^)]+\)|（[^）]+）))?$/i;
   const EVIDENCE_TABLE_HDR = /(?:\b(?:level|tier)\b|证据层级|证据等级|分级|层级|等级)/i;
   const ARCHIVE_LOG_TABLE_RE = /(?:change\s*log|变更记录|变更日志|disposition|prior\s+completed|under\s+prior\s+premise|历史已完成|已归档任务)/i;
-  const NON_TASK_SUMMARY_HEADING = /(?:coarse\s+milestone|milestones?|module|framework|architecture|red-?team|adversarial|resolution|粗里程碑|里程碑|模块|框架|红队|对抗|裁决)/i;
-  const SUMMARY_ONLY_HDR = /(?:\b(?:module|milestone|finding|resolution|mechanism|bottleneck|omission)\b|粗里程碑|发现|裁决|机制|瓶颈)/i;
+  const NON_TASK_SUMMARY_HEADING = /(?:coarse\s+milestone|milestones?|module|framework|architecture|red-?team|adversarial|resolution|boundary\s+conditions?|preconditions?|necessary\s+conditions?|unlock\s+(?:matrix|paths?)|minimal\s+relaxations?|profit[- ]unlock|reopen\s+triggers?|粗里程碑|里程碑|模块|框架|红队|对抗|裁决|边界条件|前置条件|必要条件|解锁路径|盈利解锁|最小松弛|重开触发)/i;
+  const SUMMARY_ONLY_HDR = /(?:\b(?:module|milestone|finding|resolution|mechanism|bottleneck|omission|valid\s+when|breaks\s+when|difficulty\s+tier|precedent|constraint\s+to\s+relax)\b|粗里程碑|发现|裁决|机制|瓶颈)/i;
 
   let invalidTaskTableCount = 0;
   let anyAcceptanceCol = false;
@@ -2145,7 +2702,7 @@ export function validatePlanContent(rawText, tier, options = {}) {
   const out = {
     ok: errors.length === 0,
     tier: resolvedTier,
-    ...(isTerminatedHandoff ? { mode: "terminated_brief" } : {}),
+    ...(isTerminatedHandoff ? { mode: "terminated_brief" } : isUnlockHandoff ? { mode: "conditional_unlock" } : {}),
     stats: { chars: len, tables: tables.length, numberedTaskRows, validTaskTableCount },
     errors,
     warnings,

@@ -49,13 +49,13 @@ Constraints: Read-only. Do NOT edit files, do NOT ask the user questions, and do
 Input (stripped inline): goal, domain constraints, numbered claims (L1/L2/L4), proposed external platforms/tactics, and quarantined assumptions below.
 
 Hunt along 4 axes using primary web search:
-1. Temporal / deprecation kill: Is any cited rule, API, algorithm feature, or policy outdated, deprecated, or superseded? Check effective dates.
-2. Platform ban / compliance red line: Search explicit negative terms (ban, suspended, policy violation, restricted goods, regulatory block) for every external platform/channel action.
+1. Temporal / deprecation break: Is any cited rule, API, algorithm feature, or policy outdated, deprecated, or superseded? Check effective dates.
+2. Platform ban / compliance red line: Search explicit negative terms (ban, suspended, policy violation, restricted goods, regulatory block) for every external platform/channel action — separating strict `hard_prohibited` statutes from licensable/fixable preconditions.
 3. Evidence transfer & causality flaw: Are external correlations, mismatched populations (e.g., B2C/news vs B2B), or single-source stats smuggled in as guaranteed causal levers?
 4. Measurement / noise flaw: Will the proposed evaluation metric be drowned by sampling noise, survivorship bias, or lack of baseline/control?
 
-Return ONLY challenges backed by a concrete source URL, policy clause, or statistical/logical proof (drop vague advice):
-[{ "id": "F1", "target": "<claim/module>", "severity": "fatal|major|minor", "challenge": "...", "proof": "<URL + date/quote or math>", "suggested_resolution": "retain|narrow|lower_confidence|contested|overturn|unknown|block_for_human" }]
+Return ONLY challenges backed by a concrete source URL, policy clause, or statistical/logical proof — AND for every commercial/technical challenge include concrete `breaks_when` + `what_would_make_it_work` (drop vague advice & naked vetoes):
+[{ "id": "F1", "target": "<claim/module>", "severity": "fatal|major|minor", "challenge": "...", "proof": "<URL + date/quote or math>", "breaks_when": "<exact condition/regime>", "what_would_make_it_work": "<quantified target/artifact or compliant boundary>", "resolution": "retain|narrow|contested|overturn_to_l3|unresolved", "block_for_human": false }]
 ```
 
 ### Role 2: `reality_feasibility_breaker` (Stage 3 — Live Reality, Prerequisites & Blast Radius)
@@ -70,8 +70,8 @@ Attack along 4 axes using direct read-only inspection/probes:
 3. Module sequencing flaw: Does an upstream/downstream module dependency invert required execution order?
 4. Hidden blast radius: What untouched system, page, schema, control group, or workflow will break if a proposed module ships as conceived?
 
-Return ONLY challenges proven by an inspected file path/line, command output, or dependency contradiction:
-[{ "id": "R1", "target": "<module/phase>", "severity": "fatal|major|minor", "challenge": "...", "proof": "<file:line or observed output>", "suggested_resolution": "retain|narrow|lower_confidence|contested|overturn|unknown|block_for_human" }]
+Return ONLY challenges proven by an inspected file path/line, command output, or dependency contradiction — including concrete `breaks_when` + `what_would_make_it_work` (prerequisite/probe that resolves it):
+[{ "id": "R1", "target": "<module/phase>", "severity": "fatal|major|minor", "challenge": "...", "proof": "<file:line or observed output>", "breaks_when": "<exact failed premise/state>", "what_would_make_it_work": "<quantified precondition/artifact or probe>", "resolution": "retain|narrow|contested|overturn_to_l3|unresolved", "block_for_human": false }]
 ```
 
 ### Role 3: `strategy_skeptic` (Stage 3 — ROI, Shorter Path & Single Points of Failure)
@@ -86,8 +86,8 @@ Attack along 4 axes:
 3. Hidden bottleneck / single point of failure: Which single unverified assumption (if false) renders 30%+ of downstream work worthless?
 4. Scope creep / missing non-goals: Which module solves a hypothetical future problem rather than today's binding bottleneck?
 
-Return ONLY concrete challenges backed by explicit tradeoff math, dependency logic, or a simpler concrete alternative:
-[{ "id": "S1", "target": "<module/phase>", "severity": "fatal|major|minor", "challenge": "...", "proof": "<logic/tradeoff/alternative>", "suggested_resolution": "retain|narrow|lower_confidence|contested|overturn|unknown|block_for_human" }]
+Return ONLY concrete challenges backed by explicit tradeoff math, dependency logic, or a simpler/joint unlock alternative (quantify `breaks_when` + `what_would_make_it_work`; no vague slogans or naked vetoes):
+[{ "id": "S1", "target": "<module/phase>", "severity": "fatal|major|minor", "challenge": "...", "proof": "<logic/tradeoff/alternative>", "breaks_when": "<exact losing regime>", "what_would_make_it_work": "<quantified joint lever bundle / unlock path>", "resolution": "retain|narrow|contested|overturn_to_l3|unresolved", "block_for_human": false }]
 ```
 
 ### Stage 4 Mini-Pass: Post-Expansion Task & Acceptance Audit (After Gate 2 Sign-Off)
@@ -99,17 +99,18 @@ After expanding Phase 0–1 concrete tasks and SOP gates in Stage 4 (**mandatory
 
 ## 4. Mandatory Coordinator Resolution, Escalation & Convergence
 
-The Coordinator triages **every** surviving challenge (evidence-graded disposition matrix) before exiting Stage 3:
+The Coordinator triages **every** surviving challenge using the canonical **`epistemic-contract.v2` 5-value `resolution` enum** + optional `block_for_human: true` before exiting Stage 3:
 
 | Resolution | Required Action |
 | :--- | :--- |
+| **`unresolved`** | Open challenge — blocks formal Stage 3 exit / `passed` review until resolved or routed with `block_for_human: true`. |
 | **`retain`** | Counter-refute with stronger primary evidence or direct observation; log why the original claim holds. |
-| **`narrow`** | Restrict the claim, segment, platform, or scope to match what evidence actually supports. |
-| **`lower_confidence`** | Downgrade from `L1/L2` commitment to `L4` hypothesis and attach a verification experiment. |
+| **`narrow`** | Restrict the claim, segment, platform, or confidence to match what evidence supports *(subsumes legacy `lower_confidence` — downgrade to `L4` with a verification experiment when causal proof is lacking)*. State `valid_when` / `breaks_when`. |
 | **`contested`** | Preserve irreconcilable material source conflict explicitly in Section A (`[CONTESTED]` row/subsection) and Gate 2 brief; do not average away disagreement. |
-| **`overturn`** | Reject/replace the flawed module or action **and explicitly log the overturned misconception in `L3`** so future sessions never repeat it. |
-| **`unknown`** | Fact unreachable via desk/read-only probes; route to an explicit Phase 0 probe or `L4` experiment rather than guessing. |
-| **`block_for_human`** | Unresolvable tradeoff, missing authorization, or major resource fork — queue directly into **Human Gate 2** (forcing Gate 2 even on `Lite`) with recommended choice + viable alternative. |
+| **`overturn_to_l3`** | Record the regime-falsified recipe/assumption in **`L3` with explicit `breaks_when` + `reopen_if`** *(subsumes legacy `overturn`)* so blind repetition inside the losing regime is blocked while valid conditional re-entry remains open once `reopen_if` clears (or reserve hard prohibition strictly for `hard_prohibited` + compliant alternative boundary). |
+| *`block_for_human: true`* *(flag)* | Unresolvable tradeoff, `c_hard` relaxation, missing authorization, or major resource fork — queue directly into **Human Gate 2** (forcing Gate 2 even on `Lite`) with recommended choice + unlock/alternative options. |
+
+*(Unreachable facts remain `epistemic_state: "unknown"` / `access_status: "inaccessible"` and route to a Phase 0 probe rather than an automatic rejection.)*
 
 ### Mid-Flight `Standard -> Deep` Escalation Protocol
 Whenever a `Standard` run hits a `fatal` Round-1 critic finding or uncovers a new platform ban/compliance red line:

@@ -1,6 +1,6 @@
 {
   "schema_version": "epistemic-contract.v2",
-  "contract_version": "2.0.0",
+  "contract_version": "2.1.0",
   "owner_plugin": "research-core",
   "naming_convention": "snake_case",
   "enums": {
@@ -80,20 +80,75 @@
       "failed"
     ],
     "matrix_status": [
-      "viable",
+      "viable_now",
       "viable_narrow",
-      "conditional",
+      "viable_conditional",
+      "viable_via_unlock",
       "unverified",
-      "blocked",
-      "not_viable"
+      "blocked_access",
+      "hard_prohibited"
     ],
     "stage_a_verdict_status": [
-      "go",
-      "conditional",
-      "infeasible_with_mus",
-      "killed_human_override",
+      "viable_now",
+      "viable_conditional",
+      "viable_via_unlock",
+      "epistemic_wall",
       "paused_desk_ceiling",
-      "epistemic_wall"
+      "hard_prohibited",
+      "retired_by_human"
+    ],
+    "hypothesis_status": [
+      "active",
+      "narrowed",
+      "selected",
+      "boundary_failed",
+      "scarred_recipe",
+      "parked_needs_user_unlock",
+      "hard_prohibited",
+      "retired_by_human"
+    ],
+    "viability_state": [
+      "viable_now",
+      "viable_conditional",
+      "viable_via_unlock",
+      "unverified_needs_probe",
+      "hard_prohibited",
+      "retired_by_human"
+    ],
+    "difficulty_tier": [
+      "L1_tactical",
+      "L2_structural",
+      "L3_resource_leap",
+      "L4_moonshot_math"
+    ],
+    "hard_prohibited_category": [
+      "illegal",
+      "severe_safety_harm",
+      "fraud",
+      "sanctions",
+      "physical_conservation_law"
+    ],
+    "envelope_scope": [
+      "commercial_viability",
+      "execution_risk",
+      "regulatory_pathway",
+      "factual_errata"
+    ],
+    "precondition_status": [
+      "met",
+      "partially_met",
+      "unmet",
+      "unverified",
+      "blocked_access",
+      "waived_by_owner"
+    ],
+    "reopen_direction": [
+      "conflict_breach",
+      "precondition_unlocked"
+    ],
+    "l3_token_status": [
+      "active_ban",
+      "unlocked_by_evidence"
     ],
     "claim_kind": [
       "fact",
@@ -102,6 +157,338 @@
       "preference",
       "calculation"
     ]
+  },
+  "matrix_status_badges": {
+    "viable_now": {
+      "class": "badge-ok",
+      "tone": "green"
+    },
+    "viable_narrow": {
+      "class": "badge-ok",
+      "tone": "green"
+    },
+    "viable_conditional": {
+      "class": "badge-warn",
+      "tone": "amber"
+    },
+    "viable_via_unlock": {
+      "class": "badge-unlock",
+      "tone": "indigo"
+    },
+    "unverified": {
+      "class": "badge-warn",
+      "tone": "amber"
+    },
+    "blocked_access": {
+      "class": "badge-warn",
+      "tone": "amber"
+    },
+    "hard_prohibited": {
+      "class": "badge-danger",
+      "tone": "crimson"
+    }
+  },
+  "difficulty_tier_calibration": {
+    "tier_order": [
+      "L1_tactical",
+      "L2_structural",
+      "L3_resource_leap",
+      "L4_moonshot_math"
+    ],
+    "zero_baseline_epsilon": 1e-06,
+    "small_pct_share_threshold_pct": 5.0,
+    "positive_ratio_max": {
+      "L1_tactical": 1.25,
+      "L2_structural": 1.8,
+      "L3_resource_leap": 3.0
+    },
+    "zero_baseline_delta_pp_max": {
+      "L1_tactical": 10.0,
+      "L2_structural": 25.0,
+      "L3_resource_leap": 45.0
+    },
+    "capital_mult_max": {
+      "L1_tactical": 1.25,
+      "L2_structural": 2.0,
+      "L3_resource_leap": 5.0
+    },
+    "unlock_days_max": {
+      "L1_tactical": 14,
+      "L2_structural": 90,
+      "L3_resource_leap": 180
+    },
+    "escalation_rules": {
+      "min_l2_clauses_for_bump": 3,
+      "joint_ratio_product_bump_min": 3.0,
+      "joint_ratio_product_l4_min": 4.5,
+      "c_hard_relaxation_min_tier": "L3_resource_leap",
+      "precedent_required_for_tiers": [
+        "L1_tactical",
+        "L2_structural"
+      ],
+      "missing_precedent_bump_levels": 1,
+      "allow_conservative_overstatement": true,
+      "understatement_error": "ERR_DIFFICULTY_UNDERSTATED"
+    }
+  },
+  "condition_envelope_contract": {
+    "envelope_schema_version": "conditional_viability_envelope.v1",
+    "required_for_verdicts": [
+      "viable_conditional",
+      "viable_via_unlock",
+      "epistemic_wall",
+      "paused_desk_ceiling"
+    ],
+    "envelope_fields": [
+      "envelope_scope",
+      "viability_state",
+      "profit_target",
+      "baseline_gap",
+      "valid_when",
+      "breaks_when",
+      "boundary_conditions",
+      "preconditions",
+      "necessary_conditions",
+      "sufficient_unlock_paths",
+      "reopen_if",
+      "hard_prohibited_spec"
+    ],
+    "factual_errata_required_fields": [
+      "envelope_scope",
+      "breaks_when",
+      "reopen_if"
+    ],
+    "necessary_condition_required_fields": [
+      "id",
+      "scope",
+      "metric",
+      "op",
+      "baseline",
+      "target",
+      "unit"
+    ],
+    "unlock_path_required_fields": [
+      "path_id",
+      "title",
+      "bundle_type",
+      "clauses",
+      "profit_equation",
+      "difficulty_tier",
+      "requires_c_hard_relaxation",
+      "violated_c_hard_ids",
+      "est_unlock_cost_usd",
+      "est_unlock_days",
+      "precedent_or_counterexample",
+      "first_unlock_probe"
+    ],
+    "unlock_path_field_aliases": {
+      "conditions": "clauses",
+      "post_unlock_profit": "profit_equation",
+      "label": "title",
+      "relaxed_c_hard_ids": "violated_c_hard_ids"
+    },
+    "clause_quant_fields": [
+      "kind",
+      "metric",
+      "op",
+      "baseline",
+      "target",
+      "unit"
+    ],
+    "clause_event_fields": [
+      "kind",
+      "artifact",
+      "verifiable_check"
+    ],
+    "allowed_comparators": [
+      "<",
+      "<=",
+      ">",
+      ">=",
+      "==",
+      "in"
+    ],
+    "hard_prohibited_required_fields": [
+      "category",
+      "statute_or_law_ref",
+      "compliant_alternative_boundary",
+      "evidence_ids"
+    ],
+    "forbid_viable_now_predicates": [
+      "baseline_gap_lt_zero",
+      "unmet_must_hold_before_spend_precondition",
+      "unverified_l2_to_l4_unlock_assumption",
+      "red_lines_not_clear_or_unresolved_fatal",
+      "load_bearing_claim_inaccessible_or_stale",
+      "c_hard_relaxation_without_human_amendment"
+    ],
+    "error_codes": [
+      "ERR_NAKED_VETO",
+      "ERR_VAGUE_UNLOCK",
+      "ERR_TAUTOLOGICAL_UNLOCK",
+      "ERR_DIFFICULTY_UNDERSTATED",
+      "ERR_UNLOCK_MATH_SHORTFALL",
+      "ERR_FAKE_GREENLIGHT",
+      "ERR_SILENT_C_HARD_BYPASS",
+      "ERR_MISCLASSIFIED_HARD_PROHIBITED",
+      "ERR_ILLEGAL_UNLOCK_ATTEMPT"
+    ]
+  },
+  "guard_patterns": {
+    "negation_window_chars": 12,
+    "naked_veto": [
+      "不可行",
+      "直接放弃",
+      "彻底放弃",
+      "全面否决",
+      "立刻淘汰",
+      "永久淘汰",
+      "建议放弃",
+      "不要做",
+      "别做",
+      "不能做",
+      "绝不可做",
+      "纯红海",
+      "死路一条",
+      "无解",
+      "没有机会",
+      "彻底证伪",
+      "数学死刑",
+      "\\bnot\\s+viable\\b",
+      "\\bimpossible\\b",
+      "\\bdo\\s+not\\s+(?:do|pursue|enter)\\b",
+      "\\bhard\\s+(?:no|pass)\\b",
+      "\\bdead\\s+end\\b",
+      "\\bkill\\s+(?:it|this|immediately)\\b",
+      "\\bauto[- ]?kill\\b",
+      "\\bno[- ]?go\\b",
+      "\\bwalk\\s+away\\b",
+      "\\bunviable\\b",
+      "\\babandon\\s+(?:this|immediately)\\b"
+    ],
+    "negation_prefix": [
+      "并非\\s*$",
+      "不是\\s*$",
+      "绝非\\s*$",
+      "非\\s*$",
+      "不再\\s*$",
+      "未必\\s*$",
+      "不要轻易\\s*$",
+      "别轻易\\s*$",
+      "不要\\s*$",
+      "别\\s*$",
+      "切勿\\s*$",
+      "\\bnot(?:\\s+a)?\\s*$",
+      "\\bno\\s+longer\\s*$",
+      "\\bnever\\s*$"
+    ],
+    "vague_unlock": [
+      "提高转化率",
+      "提升转化率?",
+      "加强营销",
+      "做好营销",
+      "优化广告",
+      "降低获客成本",
+      "降低\\s*cpa",
+      "降本增效",
+      "找更便宜(?:的)?供应商",
+      "压低成本",
+      "做私域",
+      "打造品牌",
+      "建立品牌",
+      "做出差异化",
+      "提升复购",
+      "提高客单价",
+      "做爆款",
+      "走网红",
+      "找达人",
+      "拓宽渠道",
+      "精细化运营",
+      "提升产品力",
+      "优化供应链",
+      "积累口碑",
+      "自然流量",
+      "\\bimprove\\s+conversion\\b",
+      "\\bboost\\s+cvr\\b",
+      "\\bbetter\\s+marketing\\b",
+      "\\bstronger\\s+marketing\\b",
+      "\\boptimize\\s+ads\\b",
+      "\\blower\\s+cpa\\b",
+      "\\bcut\\s+costs?\\b",
+      "\\bfind\\s+cheaper\\s+suppliers?\\b",
+      "\\bbuild\\s+(?:a\\s+)?brand\\b",
+      "\\bgo\\s+viral\\b",
+      "\\bleverage\\s+influencers?\\b",
+      "\\bdifferentiate\\s+(?:the\\s+)?product\\b",
+      "\\bincrease\\s+aov\\b",
+      "\\bboost\\s+retention\\b",
+      "\\bgrow\\s+organic\\b",
+      "\\bscale\\s+word[- ]of[- ]mouth\\b",
+      "\\bbetter\\s+positioning\\b",
+      "\\bwork\\s+harder\\b"
+    ],
+    "quant_anchor": "(?:(?:[<>≤≥]=?|=|→|->|降至|升至|达到|提升至|压至|控制在|至少|不超过|below|above|under|over|from|to)\\s*[\\$¥€£]?\\d+(?:[.,]\\d+)?\\s*(?:%|x|×|usd|rmb|cny|lb|lbs|kg|g|in|cm|d|days|天|周|月|单|件|副|家|人|份|moq|bps)?|[\\$¥€£]\\d+(?:[.,]\\d+)?\\s*(?:→|->|to)\\s*[\\$¥€£]?\\d+(?:[.,]\\d+)?|\\d+(?:[.,]\\d+)?%\\s*(?:→|->|to)\\s*\\d+(?:[.,]\\d+)?%)",
+    "tautological_profit_metrics": [
+      "net_margin_pct",
+      "net_profit_margin",
+      "monthly_profit_usd",
+      "annual_profit_usd",
+      "profit_usd",
+      "net_profit_usd",
+      "unit_profit_usd",
+      "roi_pct",
+      "roas_breakeven",
+      "make_money",
+      "be_profitable",
+      "positive_profit",
+      "profit_margin"
+    ],
+    "illegal_evasion": [
+      "绕过海关",
+      "走私",
+      "伪造\\s*(?:coa|cpc|证书|产地|检测报告)",
+      "刷单",
+      "虚假宣称",
+      "隐瞒产地",
+      "逃税",
+      "偷税",
+      "假货",
+      "仿牌",
+      "\\bevade\\s+sanctions?\\b",
+      "\\bforge\\s+(?:coa|cpc|cert(?:ificate)?|invoice)\\b",
+      "\\bmislabel\\s+origin\\b",
+      "\\bsmuggl(?:e|ing)?\\b",
+      "\\bfake\\s+reviews?\\b",
+      "\\bbypass\\s+customs\\b",
+      "\\bcounterfeit\\b",
+      "\\bunder[- ]?declar(?:e|ing)\\s+customs\\b",
+      "\\btax\\s+evasion\\b"
+    ],
+    "hard_prohibited_commercial_smell": [
+      "低利润",
+      "毛利",
+      "获客成本",
+      "纯红海",
+      "红海",
+      "竞争激烈",
+      "关税",
+      "专利可规避",
+      "\\blow\\s+margin\\b",
+      "\\bmer\\b",
+      "\\bcpa\\b",
+      "\\broas\\b",
+      "\\bred\\s*ocean\\b",
+      "\\bheavy\\s+catalog\\b",
+      "\\bpickfu\\b",
+      "\\bmoq\\b",
+      "\\btariff\\b",
+      "\\bsaturated\\b",
+      "\\bzero[- ]?meta\\b",
+      "\\btrademark\\s+(?:conflict|rename)\\b",
+      "\\blicens(?:e)?able\\b",
+      "\\bshipping\\s+cliff\\b"
+    ],
+    "statute_ref_pattern": "(?:\\b\\d+\\s+U\\.?S\\.?C\\.?\\b|\\b\\d+\\s+CFR\\b|\\bOFAC\\b|\\bSDN\\b|\\bFDA\\s+IA\\s+\\d+|\\bEU\\s+(?:Reg|Dir)\\b|\\bUWG\\s*§|§\\s*\\d+|\\bArticle\\s+\\d+\\b|\\bPart\\s+\\d{3,4}\\b|\\bPub\\.?\\s*L\\.?\\b|\\bIEC\\s+\\d+|\\bASTM\\s+[A-Z]\\d+|\\bCPSIA\\b|\\bconservation\\s+of\\s+(?:mass|energy)\\b|\\b(?:energy|mass)\\s+conservation\\b|\\bthermodynamics?\\b|\\barithmetic\\s+identity\\b|刑法|民法典|海关法|食品安全法|质量守恒|能量守恒|热力学)"
   },
   "tiers": {
     "FAST": {
@@ -213,7 +600,7 @@
   "vp_drawer_projection": {
     "L1": "epistemic_state in {observed_fact, validated_outcome}, OR (source_backed_claim AND source_type in {primary_owner, first_hand_debrief}) with access_status in {read, partial} and valid TTL",
     "L2": "source_backed_claim AND source_type in {independent_direct, secondary_analysis} (must carry population/transfer note; correlation != causation)",
-    "L3": "epistemic_state == overturned OR challenge_resolution == overturn_to_l3 (exports banned_tokens[] to --sweep-l3)",
+    "L3": "epistemic_state == overturned OR challenge_resolution == overturn_to_l3 (boundary-scoped anti-regression: exports banned_tokens[] with optional breaks_when + reopen_if; unlocked_by_evidence tokens excluded from --sweep-l3)",
     "L4": "epistemic_state in {hypothesis, inference} (unverified project causality; exports to Section E; pure math over L1 inputs stays L1)",
     "CONTESTED": "epistemic_state == contested (>=2 distinct independence_key chains with conflicting relation)",
     "QUARANTINED": "epistemic_state in {owner_input, unknown} OR access_status in {inaccessible, stale} OR source_type == discovery_only OR read_scope == surface_only (never L1, never auto-KILL)"
@@ -270,6 +657,23 @@
     "evidence_relation_aliases": {
       "limits": "qualifies",
       "background": "context"
+    },
+    "matrix_status_aliases": {
+      "viable": "viable_now",
+      "conditional": "viable_conditional",
+      "not_viable": "viable_via_unlock",
+      "blocked": "blocked_access"
+    },
+    "stage_a_verdict_status_aliases": {
+      "go": "viable_now",
+      "conditional": "viable_conditional",
+      "infeasible_with_mus": "viable_via_unlock",
+      "killed_human_override": "retired_by_human"
+    },
+    "hypothesis_status_aliases": {
+      "killed": "scarred_recipe",
+      "tabu_graveyard": "scarred_recipe",
+      "parking_lot": "parked_needs_user_unlock"
     }
   }
 }

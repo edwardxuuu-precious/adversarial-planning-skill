@@ -197,8 +197,13 @@ const CONTINGENCY_SOP_AUTHORING = /(?:(?:制定|做|写|设计|建)一?[份套�
 
 // 4. Mode 2: Mid-flight conflict / re-baseline signals (negative lookbehind on 要改 prevents 不要改 from matching!)
 const EXPLICIT_CONFLICT_REOPEN = /(?:重开冲突|冲突重开|局部重开|\bconflict\s+reopen\b|\bre-?baseline\b)/i;
-const CONFLICT_ANCHOR_CN = /(?:原(?:来|先|有|本)?|之前|目前|当前|现有|正在执行|原先定|这条)的?.{0,14}(?:框架|规划|计划|方案|清单|路线图?|任务|假设|前提|渠道|供应商)/;
-const CONFLICT_ANCHOR_EN = /\b(?:existing|current|active|our|original|the)\s+(?:[\w-]+\s+){0,3}(?:plan|roadmap|framework|sop|task\s+list|assumption|premise|phase\s*\d+)\b/i;
+const CONFLICT_ANCHOR_CN = /(?:原(?:来|先|有|本)?|之前|目前|当前|现有|正在执行|原先定|这条|锁定(?:中)?|暂存)的?.{0,14}(?:框架|规划|计划|方案|蓝图|清单|路线图?|任务|假设|前提|渠道|供应商|阶段\s*\d+|phase\s*\d+)/i;
+const CONFLICT_ANCHOR_EN = /\b(?:existing|current|active|our|original|the|locked|parked|conditional)\s+(?:[\w-]+\s+){0,3}(?:plan|blueprint|roadmap|framework|sop|task\s+list|assumption|premise|phase\s*\d+|unlock\s+gate)\b/i;
+const UNLOCK_VERB_CN = /(?:前置(?:条件)?(?:都|全部|均)?已(?:经)?(?:满足|达成|通过|解除|核验|确认)|解锁条件(?:都|全部)?已(?:经)?(?:满足|达成|通过|核验)|条件(?:已)?解锁|边界(?:条件)?(?:已)?满足|已拿到.{0,12}(?:书面报价|认证|资质|授权|许可|批文))/;
+const UNLOCK_VERB_EN = /\b(?:preconditions?\s+(?:are\s+|have\s+been\s+|is\s+)?(?:met|satisfied|cleared|unlocked|verified)|condition(?:s)?\s+(?:is\s+|are\s+)?unlocked|unlock\s+(?:verified|confirmed|cleared)|unlock\s+threshold\s+(?:met|cleared|reached))\b/i;
+const UNLOCK_NEG_BEFORE = /(?:还没(?:有)?|尚未|还未|仍未|暂未|未|没有|没能|如果|若|假如|假设|一旦|当)\s*$|(?:\b(?:not\s+yet|unmet|haven'?t|hasn'?t|if|when|suppose|whether)\s+(?:the\s+)?)$/i;
+const UNLOCK_PROMOTE_HINT = /(?:推进|解锁|升级|转入|重开|激活|放行|启动\s*phase|\b(?:promote|activate|reopen|proceed\s+to|unblock|release)\b)/i;
+const UNLOCK_EXPLICIT_MODE2B = /(?:mode\s*2b|正向(?:条件)?解锁|前置条件解锁)/i;
 const CONFLICT_VERB_CN = /(?:冲突|矛盾|推翻|翻车|失效|走不通|行不通|对不上|不成立|发现其实|实际是|重开|局部调整|纠偏|改前提|砍半|只剩一半|减半|砍了|缩水|禁了|封了|封禁|下架|退役|废弃|停产|否决|不批|错了|政策变了|前提变了|(?<!不|别|无需|无须|不必)要改|得重做|得调整|得重新调整|报\s*(?:401|403|404|410|451)|被拒|无权限)/;
 const CONFLICT_VERB_EN = /\b(?:contradict(?:s|ed)?|conflicts?\s+with|overturn(?:s|ed)?|re-?baseline|reopen\s+(?:the\s+)?(?:plan|framework|branch|module)|invalidates?\s+(?:phase|our|the|existing|active)|breaks?\s+(?:the|our)|blocks?\s+(?:the|our)|derails?|prohibited|banned|deprecated|won'?t\s+work|doesn'?t\s+work|no\s+longer\s+valid|returns?\s+(?:401|403|404|410|451)|permission\s+denied|access\s+denied)\b/i;
 const STRONG_MIDFLIGHT_PHRASE = /(?:执行到一半|做到一半|中途发现|跑了一半|半路发现|实测推翻|复测发现|客户说.{0,16}(?:一半|砍|变|不)|老板刚否决|\bwe\s+just\s+learned\b|\bwait,\s+our\b|\bmid-?flight\b)/i;
@@ -235,6 +240,26 @@ function isPlanAction(s) {
 
 function isMasterMigrationOrFramework(s) {
   return /(?:总框架|完整框架|路线图|迁移计划|升级迁移|\bmaster\s+framework\b|\bmigration\s+plan\b|\brollout\s+plan\b)/i.test(s);
+}
+
+function hasUnnegatedUnlockSignal(s) {
+  for (const re of [new RegExp(UNLOCK_VERB_CN.source, "gi"), new RegExp(UNLOCK_VERB_EN.source, "gi")]) {
+    let m;
+    while ((m = re.exec(s)) !== null) {
+      const pre = s.slice(Math.max(0, m.index - 18), m.index);
+      if (!UNLOCK_NEG_BEFORE.test(pre)) return true;
+    }
+  }
+  return false;
+}
+
+function isPositiveUnlockReopen(s) {
+  if (CONTINGENCY_SOP_AUTHORING.test(s)) return false;
+  if (/(?:手机|屏幕|账号|密码|iphone|mac|lock\s*screen|face\s*id|bootloader)/i.test(s) && !isPlanNoun(s)) return false;
+  const hasAnchor = CONFLICT_ANCHOR_CN.test(s) || CONFLICT_ANCHOR_EN.test(s);
+  if (UNLOCK_EXPLICIT_MODE2B.test(s) && (hasAnchor || isPlanNoun(s) || UNLOCK_PROMOTE_HINT.test(s))) return true;
+  if (!hasUnnegatedUnlockSignal(s)) return false;
+  return hasAnchor || isPlanNoun(s) || (UNLOCK_PROMOTE_HINT.test(s) && /(?:phase\s*\d+|p[0-3]\b|阶段\s*\d+|ssot|l1|poc|r\d+|门禁|方案|计划|蓝图|框架|plan|blueprint|gate|roadmap)/i.test(s));
 }
 
 function isConflictReopen(s) {
@@ -359,10 +384,19 @@ export function classifyPrompt(rawPrompt, config = null) {
       !EXPLICIT_CONFLICT_REOPEN.test(prompt) &&
       /(?:帮我做一份|建一套|创建一份|\b(?:build|create)\s+a\s+new\b)/i.test(prompt);
     const mode2 = isConflictReopen(prompt) && !isUmbrellaDefaultPrompt && !isPureCreateWithoutReopen;
+    const mode2b = !mode2 && isPositiveUnlockReopen(prompt) && !isUmbrellaDefaultPrompt && !isPureCreateWithoutReopen;
     return {
       matched: true,
-      mode: mode2 ? "Mode 2 (Update / Conflict Reopen)" : "Mode 1 (Create / Overhaul Plan)",
-      tierHint: mode2 ? "Classify blast radius Level 1 / 2 / 3 before mutating SSOT" : pickMode1TierHint(prompt, config),
+      mode: mode2
+        ? "Mode 2 (Update / Conflict Reopen)"
+        : mode2b
+          ? "Mode 2B (Positive Precondition Unlock)"
+          : "Mode 1 (Create / Overhaul Plan)",
+      tierHint: mode2
+        ? "Classify blast radius Level 1 / 2 / 3 before mutating SSOT"
+        : mode2b
+          ? "Verify unlocked precondition via L1 probe before promoting locked phase"
+          : pickMode1TierHint(prompt, config),
       reason: "explicit",
     };
   }
@@ -414,13 +448,21 @@ export function classifyPrompt(rawPrompt, config = null) {
     return { matched: false, reason: "pure_bugfix" };
   }
 
-  // 6. Mode 2: Mid-flight conflict / surgical reopen
+  // 6. Mode 2: Mid-flight conflict / surgical reopen (and Mode 2B positive precondition unlock)
   if (isConflictReopen(prompt)) {
     return {
       matched: true,
       mode: "Mode 2 (Update / Conflict Reopen)",
       tierHint: "Classify blast radius Level 1 / 2 / 3 before mutating SSOT",
       reason: "conflict_reopen",
+    };
+  }
+  if (isPositiveUnlockReopen(prompt)) {
+    return {
+      matched: true,
+      mode: "Mode 2B (Positive Precondition Unlock)",
+      tierHint: "Verify unlocked precondition via L1 probe before promoting locked phase",
+      reason: "precondition_unlock",
     };
   }
 

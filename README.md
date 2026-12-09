@@ -3,7 +3,7 @@
 English | [简体中文](./README.zh-CN.md)
 
 [![CI](https://github.com/edwardxuuu-precious/adversarial-planning-skill/actions/workflows/ci.yml/badge.svg)](https://github.com/edwardxuuu-precious/adversarial-planning-skill/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-1.6.0-blue)
+![Version](https://img.shields.io/badge/version-1.7.0-blue)
 ![Node](https://img.shields.io/badge/node-%3E%3D18-brightgreen)
 ![Dependencies](https://img.shields.io/badge/dependencies-zero-success)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
@@ -51,7 +51,7 @@ When execution discovers a fact, API limit (`403`/deprecation), or policy change
 2. **Blast-Radius Classification (`Level 1 / 2 / 3`)**:
    - **Level 1 (Single Task)** → in-place patch, no reopen
    - **Level 2 (Module / Branch Premise)** → surgical reopen on the affected slice only (never waives negative compliance checks on risky replacements; pauses for approval before live rollbacks or material scope/cost changes)
-   - **Level 3 (Core Premise Collapse)** → Two-Gate protocol (**Gate L3-A**: Pivot vs Stop/Kill → if Pivot, Mode 1 `Deep` preserving surviving tracks → **Gate 2**)
+   - **Level 3 (Core Premise Collapse)** → Two-Gate protocol (**Gate L3-A**: Pivot \| Hold as Conditional Unlock \| Retire → if Pivot, Mode 1 `Deep` preserving surviving tracks → **Gate 2**). Supports **Mode 2B** positive precondition unlocks (`direction: "precondition_unlocked"`).
 3. **Conditional 4-Place Sweep & Machine-Checked Re-Validation** — log overturned tokens into `L3`, run `validate_plan.mjs <plan.md> --tier <ssot_doc_tier> --workspace . --sweep-l3` to confirm zero active residuals in the SSOT and workspace docs, update existing `GEMINI.md`/`AGENTS.md`/`CLAUDE.md`, and sync any bound tracker.
 4. **4-Line Delta Brief** — report the verified fact, Level 1/2/3 rationale, exact modified/dropped/added/unaffected items, and validator/sweep/tracker status without forcing the user to re-read the whole doc. See [`examples/sample-mode2-delta.md`](./examples/sample-mode2-delta.md).
 

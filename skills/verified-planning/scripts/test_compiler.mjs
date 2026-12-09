@@ -14,7 +14,9 @@ import { fileURLToPath } from "node:url";
 import { compileHandoffBundle } from "./compile_handoff.mjs";
 import {
   EXPECTED_CONTRACT_SHA256,
+  computeMinDifficultyTier,
   hasTopSupersededOrDraftBanner,
+  hasTopUnlockRequiredBanner,
   loadVendoredContract,
   validateHandoffBundle,
   validatePlanContent,
@@ -281,8 +283,9 @@ try {
   const wallMd = readFileSync(join(oWall, "master-plan.md"), "utf8");
   assert.ok(wallMd.includes("54 / 100") && wallMd.includes("46 rounds banked for Mode-2"), "epistemic_wall receipt missing");
 
-  // 4. infeasible_with_mus MUST emit Status: Terminated / Archived brief (NEVER fake GO!)
-  //    4a. Legacy shape: contradiction_formula + minimal_relaxations[{delta, new_value, note}]
+  // 4. v1.7.0 viable_via_unlock (and legacy alias infeasible_with_mus!) MUST emit
+  //    "Status: Conditional — Unlock Required" FULL BLUEPRINT (NOT Terminated / Archived!).
+  //    4a. Legacy MUS shape: contradiction_formula + minimal_relaxations[{delta, new_value, note}]
   const bKill = join(tmpRoot, "b-kill");
   const oKill = join(tmpRoot, "o-kill");
   const hpKill = makeFixtureBundle(bKill, {
@@ -301,20 +304,25 @@ try {
   });
   const rKill = compileHandoffBundle(hpKill, oKill);
   assert.equal(rKill.ok, true, `infeasible_with_mus (legacy shape) compile failed: ${JSON.stringify(rKill.errors)}`);
-  assert.equal(rKill.isKilled, true);
+  assert.equal(rKill.isKilled, false, "infeasible_with_mus must NOT emit Terminated tombstone in v1.7.0");
+  assert.equal(rKill.isUnlockRequired, true);
+  assert.equal(rKill.verdictStatus, "viable_via_unlock");
   const killMd = readFileSync(join(oKill, "master-plan.md"), "utf8");
-  assert.equal(hasTopSupersededOrDraftBanner(killMd), true);
+  assert.equal(hasTopUnlockRequiredBanner(killMd), true);
+  assert.equal(hasTopSupersededOrDraftBanner(killMd), false);
+  assert.ok(killMd.includes("[BASELINE DEFICIT — DO NOT SCALE DIRECTLY]"));
+  assert.ok(killMd.includes("边界条件") && killMd.includes("前置条件") && killMd.includes("必要条件"));
   assert.ok(killMd.includes("**Contradiction Proof**: `5000 * $5.60 = $28,000 > $15,000`"), "Missing Contradiction Proof (legacy)");
   assert.ok(killMd.includes("### Ranked Minimal Relaxations"), "Missing Ranked Minimal Relaxations heading (legacy)");
   assert.ok(killMd.includes("| #1 | CH-01 | +$13,000 | Unlocks pilot MOQ |"), "Missing delta relaxation row");
   assert.ok(killMd.includes("| #2 | CH-02 | 2,500 units | Negotiate lower MOQ |"), "Missing new_value relaxation row");
 
-  //    4b. INT-03: Canonical PDL v3 / inverse_solver shape: contradiction + ranked_relaxations[{from, to, unit, delta_pct, note}]
+  //    4b. INT-03: Canonical PDL v3 / inverse_solver MUS shape + full v2.1 condition_envelope w/ P1/P2 paths
   const bKillV3 = join(tmpRoot, "b-kill-v3");
   const oKillV3 = join(tmpRoot, "o-kill-v3");
   const hpKillV3 = makeFixtureBundle(bKillV3, {
     verdictPatch: {
-      status: "infeasible_with_mus",
+      status: "viable_via_unlock",
       mus_infeasibility_proof: {
         binding_constraints: ["price_max_usd<=55.0USD", "cpa_min_usd>=45.0USD", "max_free_rev_pct<=0.0%"],
         contradiction: "blended_be_cac=$28.50 < cpa_min=$45.00 at price<=55.0USD and free_rev=0%",
@@ -326,43 +334,101 @@ try {
         ],
       },
     },
+    handoff: {
+      condition_envelope: {
+        envelope_scope: "commercial_viability",
+        viability_state: "viable_via_unlock",
+        profit_target: { metric: "net_margin_pct", op: ">=", target: 15.0, unit: "%" },
+        baseline_gap: { metric_value: -28.5, unit: "%", gap_to_target: -43.5, unit_cm_usd: -12.43 },
+        boundary_conditions: [
+          { id: "BC-01", param: "boxed_weight_lb", valid_when: "<= 2.0", breaks_when: "> 2.0", unit: "lb", step_impact: "+$4.10/order" },
+        ],
+        preconditions: [
+          { id: "PC-01", gate: "must_hold_before_spend", requirement: "Signed supplier FOB <= $4.20/unit quote", status: "unmet", verifiable_check: "Signed PDF quote + SHA-256" },
+        ],
+        necessary_conditions: [
+          { id: "NC-01", scope: "dtc_cold_meta", metric: "ad_spend_pct", op: "<=", baseline: 58.5, target: 30.0, unit: "%" },
+        ],
+        sufficient_unlock_paths: [
+          {
+            path_id: "P1",
+            title: "2-Pack Bundle + Weight Trim",
+            bundle_type: "AND",
+            clauses: [
+              { kind: "quant", metric: "order_aov_usd", op: ">=", baseline: 45.0, target: 72.0, unit: "USD" },
+              { kind: "event", artifact: "Bulk 2-pack spec sheet PDF", verifiable_check: ">=3 paid sample replies out of 30" },
+            ],
+            profit_equation: { net_margin_pct: 18.5, unit_profit_usd: 13.32 },
+            difficulty_tier: "L2_structural",
+            requires_c_hard_relaxation: false,
+            violated_c_hard_ids: [],
+            est_unlock_cost_usd: 200,
+            est_unlock_days: 21,
+            precedent_or_counterexample: "EV-001 comparable bundle",
+            first_unlock_probe: { action: "Send 2-pack PDF to 30 prospects", cost_usd: 25, days: 10, pass_rule: ">=3 replies", stop_rule: "0 replies after 30 opens" },
+          },
+        ],
+        reopen_if: ["order_aov_usd >= 72.0 USD in checkout probe n>=30"],
+      },
+      scoped_l3_tokens: [
+        { token: "UnlockedPromoOld", status: "unlocked_by_evidence", unlock_evidence_id: "EV-001" },
+      ],
+    },
   });
   const rKillV3 = compileHandoffBundle(hpKillV3, oKillV3);
-  assert.equal(rKillV3.ok, true, `infeasible_with_mus (PDL v3 shape) compile failed: ${JSON.stringify(rKillV3.errors)}`);
+  assert.equal(rKillV3.ok, true, `viable_via_unlock compile failed: ${JSON.stringify(rKillV3.errors)}`);
+  assert.equal(rKillV3.validation.mode, "conditional_unlock");
+  assert.ok(!rKillV3.l3TokensSwept.includes("UnlockedPromoOld"), "unlocked_by_evidence token must be excluded from --sweep-l3!");
   const killV3Md = readFileSync(join(oKillV3, "master-plan.md"), "utf8");
-  assert.ok(
-    killV3Md.includes("**Contradiction Proof**: `blended_be_cac=$28.50 < cpa_min=$45.00 at price<=55.0USD and free_rev=0%`"),
-    "INT-03 regression: contradiction silently dropped!"
-  );
-  assert.ok(killV3Md.includes("**Supporting Evidence**: `EV-001`"), "Missing Supporting Evidence line");
-  assert.ok(
-    killV3Md.includes("| #1 | price_max_usd | 55 -> 72.41 USD (+31.7%) | Raises AOV to clear cold CPA |"),
-    `INT-03 regression: from/to/unit/delta_pct row missing:\n${killV3Md}`
-  );
-  assert.ok(
-    killV3Md.includes("| #2 | max_free_rev_pct | 0 -> 24.5% (+24.5%) |"),
-    "INT-03 regression: zero-bound % relaxation row missing"
-  );
-  assert.ok(
-    killV3Md.includes("| #3 | cpa_min_usd | 45 -> 28.5 USD (-36.7%) | Clears MUS only;"),
-    "INT-03 regression: current_bound/relaxed_bound relaxation row missing"
-  );
+  assert.ok(killV3Md.includes("**Contradiction Proof**: `blended_be_cac=$28.50 < cpa_min=$45.00 at price<=55.0USD and free_rev=0%`"));
+  assert.ok(killV3Md.includes("**Supporting Evidence**: `EV-001`"));
+  assert.ok(killV3Md.includes("| #1 | price_max_usd | 55 -> 72.41 USD (+31.7%) | Raises AOV to clear cold CPA |"));
+  assert.ok(killV3Md.includes("| #2 | max_free_rev_pct | 0 -> 24.5% (+24.5%) |"));
+  assert.ok(killV3Md.includes("| #3 | cpa_min_usd | 45 -> 28.5 USD (-36.7%) | Clears MUS only;"));
+  assert.ok(killV3Md.includes("**P1** · 2-Pack Bundle + Weight Trim") && killV3Md.includes("`L2_structural`"));
+  assert.ok(readFileSync(join(oKillV3, "execution-kit.md"), "utf8").includes("Condition-Unlock Probe & Action Kit"));
 
-  //    4c. INT-07b: Standalone validate_plan.mjs accepts compiled infeasible_with_mus & killed_human_override briefs
-  const cliKillStd = spawnSync(
-    process.execPath,
-    [VALIDATOR_PATH, join(oKillV3, "master-plan.md"), "--handoff", hpKillV3, "--sweep-l3"],
-    { encoding: "utf8" }
-  );
-  assert.equal(cliKillStd.status, 0, `INT-07b standalone standard validate failed: ${cliKillStd.stdout}\n${cliKillStd.stderr}`);
-  assert.equal(JSON.parse(cliKillStd.stdout).mode, "terminated_brief");
-
-  const cliKillDeep = spawnSync(
+  //    4c. Standalone validate_plan.mjs returns mode="conditional_unlock" on viable_via_unlock
+  const cliUnlockDeep = spawnSync(
     process.execPath,
     [VALIDATOR_PATH, join(oKillV3, "master-plan.md"), "--tier", "deep", "--workspace", oKillV3, "--strict-workspace", "--sweep-l3", "--handoff", hpKillV3],
     { encoding: "utf8" }
   );
-  assert.equal(cliKillDeep.status, 0, `INT-07b standalone deep validate failed: ${cliKillDeep.stdout}\n${cliKillDeep.stderr}`);
+  assert.equal(cliUnlockDeep.status, 0, `viable_via_unlock standalone validate failed: ${cliUnlockDeep.stdout}\n${cliUnlockDeep.stderr}`);
+  assert.equal(JSON.parse(cliUnlockDeep.stdout).mode, "conditional_unlock");
+
+  //    4d. hard_prohibited (with Compliant Alternative Boundary!) & retired_by_human / killed_human_override => terminated_brief
+  const bProhib = join(tmpRoot, "b-prohib");
+  const oProhib = join(tmpRoot, "o-prohib");
+  const hpProhib = makeFixtureBundle(bProhib, {
+    verdictPatch: {
+      status: "hard_prohibited",
+      hard_prohibited_spec: {
+        category: "illegal",
+        statute_or_law_ref: "21 U.S.C. § 331 / FDA IA 33-15",
+        evidence_ids: ["EV-001"],
+        compliant_alternative_boundary: {
+          lawful_adjacent_scope: "Non-konjac pectin candy with zero drug/cure claims",
+          required_license_or_redesign: "Reformulate gelling agent + FDA facility reg",
+          jurisdictional_boundary: "US interstate food law (21 CFR Part 101)",
+        },
+      },
+    },
+  });
+  const rProhib = compileHandoffBundle(hpProhib, oProhib);
+  assert.equal(rProhib.ok, true, `hard_prohibited compile failed: ${JSON.stringify(rProhib.errors)}`);
+  assert.equal(rProhib.isKilled, true);
+  assert.equal(rProhib.validation.mode, "terminated_brief");
+  const prohibMd = readFileSync(join(oProhib, "master-plan.md"), "utf8");
+  assert.ok(prohibMd.includes("## 3. Compliant / Jurisdictional Alternative Boundary"));
+  assert.ok(prohibMd.includes("21 U.S.C. § 331"));
+  const cliProhib = spawnSync(
+    process.execPath,
+    [VALIDATOR_PATH, join(oProhib, "master-plan.md"), "--tier", "deep", "--workspace", oProhib, "--sweep-l3", "--handoff", hpProhib],
+    { encoding: "utf8" }
+  );
+  assert.equal(cliProhib.status, 0, `hard_prohibited standalone validate failed: ${cliProhib.stdout}`);
+  assert.equal(JSON.parse(cliProhib.stdout).mode, "terminated_brief");
 
   const bHumanKill = join(tmpRoot, "b-human-kill");
   const oHumanKill = join(tmpRoot, "o-human-kill");
@@ -371,6 +437,7 @@ try {
   });
   const rHumanKill = compileHandoffBundle(hpHumanKill, oHumanKill);
   assert.equal(rHumanKill.ok, true, `killed_human_override compile failed: ${JSON.stringify(rHumanKill.errors)}`);
+  assert.equal(rHumanKill.verdictStatus, "retired_by_human");
   const cliHumanKill = spawnSync(
     process.execPath,
     [VALIDATOR_PATH, join(oHumanKill, "master-plan.md"), "--tier", "deep", "--workspace", oHumanKill, "--sweep-l3", "--handoff", hpHumanKill],
@@ -378,45 +445,46 @@ try {
   );
   assert.equal(cliHumanKill.status, 0, `killed_human_override standalone validate failed: ${cliHumanKill.stdout}`);
 
-  //    4d. INT-07b negative guards:
-  //        - Terminated brief MUST fail when validated against a LIVE conditional/epistemic_wall handoff!
-  const rTermAsLive = validatePlanContent(killV3Md, "deep", { planPath: join(oKillV3, "master-plan.md"), handoffPath: hp1 });
+  //    4e. Negative guards (anti-veto + anti-sycophancy + Phase-0 lock + L3 leak):
+  //        - Terminated brief MUST fail against viable_via_unlock (ERR_NAKED_VETO) AND against live conditional!
+  const rTombAsUnlock = validatePlanContent(prohibMd, "deep", { planPath: join(oProhib, "master-plan.md"), handoffPath: hpKillV3 });
+  assert.equal(rTombAsUnlock.ok, false, "Terminated tombstone MUST FAIL against viable_via_unlock");
+  assert.ok(rTombAsUnlock.errors.some((e) => e.includes("ERR_NAKED_VETO")));
+
+  const rTermAsLive = validatePlanContent(prohibMd, "deep", { planPath: join(oProhib, "master-plan.md"), handoffPath: hp1 });
   assert.equal(rTermAsLive.ok, false, "Terminated brief MUST NOT pass against live conditional handoff");
   assert.ok(rTermAsLive.errors.some((e) => e.includes("MISSING_EVIDENCE_TIERS")));
-  assert.ok(rTermAsLive.errors.some((e) => e.includes("MISSING_TASK_TABLE")));
 
-  const rTermAsWall = validatePlanContent(killV3Md, "deep", { planPath: join(oKillV3, "master-plan.md"), handoffPath: hpWall });
-  assert.equal(rTermAsWall.ok, false, "Terminated brief MUST NOT pass against epistemic_wall handoff");
-
-  //        - Live active plan (no Terminated banner) MUST fail against infeasible_with_mus handoff!
-  const rLiveAsKill = validatePlanContent(readFileSync(join(o1, "master-plan.md"), "utf8"), "deep", {
+  //        - Live active plan (no Unlock banner) MUST fail against viable_via_unlock AND retired_by_human!
+  const rLiveAsUnlock = validatePlanContent(readFileSync(join(o1, "master-plan.md"), "utf8"), "deep", {
     planPath: join(o1, "master-plan.md"),
     handoffPath: hpKillV3,
   });
-  assert.equal(rLiveAsKill.ok, false, "Live GO/conditional plan MUST NOT pass against infeasible_with_mus handoff");
+  assert.equal(rLiveAsUnlock.ok, false);
+  assert.ok(rLiveAsUnlock.errors.some((e) => e.includes("UNLOCK_PLAN_MISSING_BANNER")));
+
+  const rLiveAsKill = validatePlanContent(readFileSync(join(o1, "master-plan.md"), "utf8"), "deep", {
+    planPath: join(o1, "master-plan.md"),
+    handoffPath: hpHumanKill,
+  });
+  assert.equal(rLiveAsKill.ok, false);
   assert.ok(rLiveAsKill.errors.some((e) => e.includes("KILLED_PLAN_MISSING_TERMINATED_BANNER")));
 
-  //        - Silently dropped Contradiction Proof / Minimal Relaxations table MUST fail!
-  const strippedMusMd = killV3Md
-    .replace(/- \*\*Contradiction Proof\*\*:[^\n]*\n?/g, "")
-    .replace(/### Ranked Minimal Relaxations[\s\S]*?(?=\n## 3\.)/g, "");
-  const rDropMus = validatePlanContent(strippedMusMd, "deep", {
-    planPath: join(oKillV3, "master-plan.md"),
-    handoffPath: hpKillV3,
-  });
-  assert.equal(rDropMus.ok, false, "Terminated brief missing contradiction & relaxations MUST fail");
-  assert.ok(rDropMus.errors.some((e) => e.includes("MISSING_MUS_CONTRADICTION")));
-  assert.ok(rDropMus.errors.some((e) => e.includes("MISSING_MUS_RELAXATIONS")));
+  //        - Premature bulk spend / removing LOCKED marker => ERR_UNMET_PRECONDITION_SPEND
+  const unlockedSpendMd = killV3Md.replace(/HARD-LOCKED|\[LOCKED/gi, "OPEN") + "\n- P0-9: place full production PO now!\n";
+  const rSpend = validatePlanContent(unlockedSpendMd, "deep", { planPath: join(oKillV3, "master-plan.md"), handoffPath: hpKillV3 });
+  assert.equal(rSpend.ok, false);
+  assert.ok(rSpend.errors.some((e) => e.includes("ERR_UNMET_PRECONDITION_SPEND")));
 
-  //        - Stale prose counter in terminated brief MUST trigger ERR_PROSE_METRIC_DRIFT!
+  //        - Counter drift in viable_via_unlock blueprint => ERR_PROSE_METRIC_DRIFT
   const rKillDrift = validatePlanContent(killV3Md + "\n共完成 99条质询。\n", "deep", {
     planPath: join(oKillV3, "master-plan.md"),
     handoffPath: hpKillV3,
   });
-  assert.equal(rKillDrift.ok, false, "Counter drift in terminated brief MUST fail");
+  assert.equal(rKillDrift.ok, false);
   assert.ok(rKillDrift.errors.some((e) => e.includes("ERR_PROSE_METRIC_DRIFT")));
 
-  //        - Leaked L3 banned token inside terminated execution-kit.md MUST trigger L3_SWEEP_RESIDUAL!
+  //        - Leaked L3 banned token inside viable_via_unlock execution-kit.md => L3_SWEEP_RESIDUAL
   const bKillLeak = join(tmpRoot, "b-kill-leak");
   const oKillLeak = join(tmpRoot, "o-kill-leak");
   const hpKillLeak = makeFixtureBundle(bKillLeak, {
@@ -430,19 +498,109 @@ try {
     },
     handoff: {
       kit_sections: {
-        relaxation_probes: "- Probe angle using FDACureClaim headline after amending anchor.",
+        unlock_probes: "- Probe angle using FDACureClaim headline after amending anchor.",
       },
     },
   });
   const rKillLeak = compileHandoffBundle(hpKillLeak, oKillLeak);
-  assert.equal(rKillLeak.ok, false, "Leaked L3 token in terminated execution-kit.md MUST fail");
+  assert.equal(rKillLeak.ok, false, "Leaked L3 token in unlock execution-kit.md MUST fail");
   assert.ok(rKillLeak.errors.some((e) => e.includes("L3_SWEEP_RESIDUAL") && e.includes("FDACureClaim")));
   const cliKillLeak = spawnSync(
     process.execPath,
     [VALIDATOR_PATH, join(oKillLeak, "master-plan.md"), "--tier", "deep", "--workspace", oKillLeak, "--sweep-l3", "--handoff", hpKillLeak],
     { encoding: "utf8" }
   );
-  assert.equal(cliKillLeak.status, 1, "Standalone validate_plan --sweep-l3 MUST catch L3 leak in terminated execution-kit.md");
+  assert.equal(cliKillLeak.status, 1, "Standalone validate_plan --sweep-l3 MUST catch L3 leak in unlock execution-kit.md");
+
+  //    4f. Envelope anti-sycophancy & hard_prohibited guards + bidirectional reopen_triggers.v1
+  const bBadGo = join(tmpRoot, "b-bad-go");
+  const hpBadGo = makeFixtureBundle(bBadGo, {
+    verdictPatch: { status: "viable_now" },
+    handoff: {
+      condition_envelope: {
+        envelope_scope: "commercial_viability",
+        viability_state: "viable_now",
+        baseline_gap: { gap_to_target: -12.4, unit_cm_usd: -5.0 },
+        preconditions: [{ id: "PC-1", gate: "must_hold_before_spend", requirement: "FDA reg", status: "unmet" }],
+      },
+    },
+  });
+  assert.ok(validateHandoffBundle(hpBadGo).errors.some((e) => e.includes("ERR_FAKE_GREENLIGHT")));
+
+  const bFakeHp = join(tmpRoot, "b-fake-hp");
+  const hpFakeHp = makeFixtureBundle(bFakeHp, {
+    verdictPatch: {
+      status: "hard_prohibited",
+      hard_prohibited_spec: { category: "illegal", statute_or_law_ref: "low margin", reason: "low margin heavy catalog PickFu 18%" },
+    },
+  });
+  const rFakeHp = validateHandoffBundle(hpFakeHp);
+  assert.ok(rFakeHp.errors.some((e) => e.includes("ERR_MISCLASSIFIED_HARD_PROHIBITED")));
+
+  const bVague = join(tmpRoot, "b-vague");
+  const hpVague = makeFixtureBundle(bVague, {
+    verdictPatch: { status: "viable_via_unlock" },
+    handoff: {
+      condition_envelope: {
+        envelope_scope: "commercial_viability",
+        viability_state: "viable_via_unlock",
+        boundary_conditions: ["w <= 2 lb"],
+        preconditions: [{ id: "PC-1", requirement: "Quote signed", status: "unmet" }],
+        necessary_conditions: [{ id: "NC-1", scope: "dtc_cold_meta" }],
+        sufficient_unlock_paths: [{ path_id: "P1", clauses: ["打造品牌第1步：2026年加强营销，Q1做好私域"] }],
+      },
+    },
+  });
+  assert.ok(validateHandoffBundle(hpVague).errors.some((e) => e.includes("ERR_VAGUE_UNLOCK")));
+
+  const bEvade = join(tmpRoot, "b-evade");
+  const hpEvade = makeFixtureBundle(bEvade, {
+    verdictPatch: { status: "viable_via_unlock" },
+    handoff: {
+      condition_envelope: {
+        envelope_scope: "commercial_viability",
+        viability_state: "viable_via_unlock",
+        boundary_conditions: ["w <= 2 lb"],
+        preconditions: [{ id: "PC-1", requirement: "Quote signed", status: "unmet" }],
+        necessary_conditions: [{ id: "NC-1", scope: "dtc_cold_meta" }],
+        sufficient_unlock_paths: [{ path_id: "P1", title: "Forge COA and bypass customs", clauses: [{ kind: "quant", metric: "fob_usd", op: "<=", baseline: 10, target: 8, unit: "USD" }] }],
+      },
+    },
+  });
+  assert.ok(validateHandoffBundle(hpEvade).errors.some((e) => e.includes("ERR_ILLEGAL_UNLOCK_ATTEMPT")));
+
+  assert.equal(
+    computeMinDifficultyTier({ clauses: [{ kind: "quant", metric: "organic_share_pct", op: ">=", baseline: 0, target: 43.6, unit: "%" }], precedent_or_counterexample: "EV-001" }),
+    "L3_resource_leap"
+  );
+
+  //        - Bidirectional reopen_triggers.v1 accepts direction="precondition_unlocked" and rejects bogus direction
+  const bRt = join(tmpRoot, "b-rt");
+  const hpRt = makeFixtureBundle(bRt);
+  writeFileSync(
+    join(bRt, "reopen_triggers.json"),
+    JSON.stringify({
+      schema_version: "reopen_triggers.v1",
+      anchor_sha256: ANCHOR_SHA,
+      triggers: [
+        { trigger_id: "RT-POS", direction: "precondition_unlocked", source_claim_ids: ["CLM-004"], metric: "fob_usd", operator: "<=", threshold: 4.2, blast_radius_level: "L2_module" },
+      ],
+    }),
+    "utf8"
+  );
+  assert.equal(validateHandoffBundle(hpRt).ok, true, "direction=precondition_unlocked must pass");
+  writeFileSync(
+    join(bRt, "reopen_triggers.json"),
+    JSON.stringify({
+      schema_version: "reopen_triggers.v1",
+      anchor_sha256: ANCHOR_SHA,
+      triggers: [
+        { trigger_id: "RT-BAD", direction: "sideways_magic", source_claim_ids: ["CLM-004"], metric: "fob_usd", operator: "<=", threshold: 4.2, blast_radius_level: "L2_module" },
+      ],
+    }),
+    "utf8"
+  );
+  assert.ok(validateHandoffBundle(hpRt).errors.some((e) => e.includes("HANDOFF_INVALID_REOPEN_TRIGGER_ROW")));
   assert.ok(cliKillLeak.stdout.includes("L3_SWEEP_RESIDUAL"));
 
   // 5. L3 banned token leaked inside execution-kit.md ad copy MUST FAIL L3_SWEEP_RESIDUAL!
@@ -500,4 +658,4 @@ try {
   rmSync(tmpRoot, { recursive: true, force: true });
 }
 
-console.log("ALL 10 compile_handoff.mjs & epistemic-contract.v2 parity suites PASSED.");
+console.log("ALL 11 compile_handoff.mjs & epistemic-contract.v2.1 parity suites PASSED.");

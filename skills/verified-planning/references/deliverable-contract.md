@@ -26,7 +26,7 @@ Collect sign-off via `ask_question` (Antigravity) or numbered choices + end-of-t
 - `(b) Adjust specific module / choose alternative fork`:
   - **Minor non-risk tweak fast-path (hard cap: 1 tweak per Gate 2)**: if the adjustment edits **at most 1 internal/reversible module or phase boundary** without adding a new external platform, compliance surface, or `block_for_human` fork, apply the delta inline and confirm in a **3-line delta check** (`1. Changed module/boundary`, `2. Confirmed zero new external/compliance risk`, `3. Proceed to Stage 4 expansion?`) rather than re-printing the entire 1-page Gate 2 brief. Any second revision or material scope change returns to full Gate 2 re-confirmation.
   - **Material / unverified / high-risk swap**: rerun targeted Stage 1 negative check + Stage 3 slice verification before locking direction.
-- `(c) Stop / Narrow scope`
+- `(c) Hold as Conditional Unlock (record Boundary / Precondition / Necessary envelope + P1/P2/P3 unlock paths) / Narrow scope / Retire`
 
 *(Skip Gate 2 on clean normal `Lite` runs with zero `block_for_human` items and zero hidden risks, and on Forced-Lite Fast-Path.)*
 
@@ -47,7 +47,7 @@ The final SSOT Markdown document (`Standard` and `Deep`) must include the **Gove
 Structured table (Level/Tier column detected dynamically; fallback col 0), H3–H4 tier subheadings (`### L1 ...`), or distinct labeled bullets (`- **L1**（YYYY-MM-DD）：...`) with non-stub substantive content (`>= 6` chars):
 - **`L1`** Verified official/code/live facts — on **`Deep`** tier, **MUST include a `YYYY-MM-DD` observation/effective date AND an explicit source or probe pointer** (URL, official doc/policy name, repo path, or live command/log probe; hard-checked by `validate_plan.mjs --tier deep`).
 - **`L2`** External empirical evidence (sample population, date, and correlation != causation caveat). *Pure internal refactors with no external benchmarks*: write a grounded empty-tier note such as `L2: N/A — pure internal codebase refactor with no external benchmark dependency`.
-- **`L3`** Falsified myths, cleared traps, and permanent skip rules (anti-regression memory; wrap banned/overturned tokens in backticks like `` `DeprecatedAPI` `` so `--sweep-l3` can scan workspace residuals automatically; if none surfaced, state `L3: Verified clean — no prior-plan assumptions overturned in Stage 1–3`).
+- **`L3`** Regime-falsified myths, cleared traps, and **boundary-scoped** anti-regression rules (wrap active banned/overturned tokens in backticks like `` `DeprecatedAPI` `` and append `breaks_when` + `reopen_if` so `--sweep-l3` blocks blind repetition without permanently burying unlockable concepts; tokens inside `reopen_if` tails are excluded, and `unlocked_by_evidence` marks verified Mode 2B unlocks; if none surfaced, state `L3: Verified clean — no prior-plan assumptions overturned in Stage 1–3`).
 - **`L4`** Unverified project causal hypotheses (pending real-world measurement).
 - **`[CONTESTED]`** *(whenever irreconcilable authoritative conflicts exist)*: dedicated row/subsection citing both conflicting primary sources, dates, and the safe operating guardrail.
 
@@ -61,11 +61,11 @@ One structured Markdown table with **distinct Stage/阶段 and Gate/门禁 colum
 
 ### Section D · Rolling Phased Task List
 - **Rolling horizon rule**: detail **Phase 0 and Phase 1** to executable granularity; keep distant phases as coarse milestones tied to upstream evidence gates.
-- **Task table structure (`Standard` & `Deep`)**: every task table is validated individually by `validate_plan.mjs` and requires `>= 4` distinct columns covering **ID** (`P0-1`, `#1`, `T1`, `A1`, `S1-1`, `1.1`), **Action/Deliverable**, **Ownership** (`Owner`/`Agent`/`分工`), and **Observable Acceptance Criteria (DoD)** (`验收/核验/DoD/Acceptance/Verification`), plus **Value/Risk & Dependencies** (as a 5th column or merged with Action) and **Stop/Fallback/Rollback Rules** (either as a dedicated `Stop/止损/回滚` column or explicit inline stop markers inside task rows — never hollow acceptance cells like `已完成`, `确保正常上线`, `done.`). When tracking execution or Mode 2 changes in-table, add a `Status` (or `Task Status` / `状态`) column and preserve original Owner & observable/closure DoD.
+- **Task table structure (`Standard` & `Deep`)**: every task table is validated individually by `validate_plan.mjs` and requires `>= 4` distinct columns covering **ID** (`P0-1`, `#1`, `T1`, `A1`, `S1-1`, `1.1`), **Action/Deliverable**, **Ownership** (`Owner`/`Agent`/`分工`), and **Observable Acceptance Criteria (DoD)** (`验收/核验/DoD/Acceptance/Verification`), plus **Value/Risk & Dependencies** (as a 5th column or merged with Action) and **Stop / Pivot / Unlock / Rollback Rules** (either as a dedicated `Stop/Pivot/Unlock/止损/转向/回滚` column or explicit inline markers inside task rows — never hollow acceptance cells like `已完成`, `确保正常上线`, `done.`). When tracking execution or Mode 2 changes in-table, add a `Status` (or `Task Status` / `状态`) column and preserve original Owner & observable/closure DoD.
 
 ### Section E · L4 Causal Verification & Decision Table (`Standard` & `Deep`)
-Dedicated table (`>= 1` non-stub data row) or H2–H4 verification section containing explicit **Adopt** (`采纳/保留/放量`), **Iterate** (`迭代/调整/调优`), and **Reject/Kill** (`淘汰/放弃/砍掉/止损`) thresholds:
-`| Hypothesis | Observation Window | Primary Metric + Baseline/Control Method | Adopt Threshold | Iterate Condition | Reject / Kill Signal |`
+Dedicated table (`>= 1` non-stub data row) or H2–H4 verification section containing explicit **Adopt / Unlock** (`采纳/保留/放量/解锁`), **Iterate** (`迭代/调整/调优`), and **Pause / Pivot / Unlock Trigger (or Reject / Kill)** (`暂停/暂存/转向/条件解锁/淘汰/止损`) numeric thresholds:
+`| Hypothesis / Unlock Gate | Observation Window | Primary Metric + Baseline/Control Method | Adopt / Unlock Threshold | Iterate Condition | Pause / Pivot / Unlock Trigger |`
 
 ## 4. Optional Process Audit Trail (`planning-trace.jsonl`)
 

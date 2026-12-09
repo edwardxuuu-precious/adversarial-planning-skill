@@ -2,6 +2,19 @@
 
 All notable changes to `verified-planning` (`adversarial-planning-skill`) are documented in this file.
 
+## [1.7.0] - 2026-12-09
+
+Upgraded to `epistemic-contract.v2` **v2.1.0** conditional viability & bidirectional reopen (eliminating premature binary vetoes without fake `GO` sycophancy; zero SQLite, Node 20/22/24 safe).
+
+### Added
+- **4-Mode Handoff Compiler (`scripts/compile_handoff.mjs`, `references/bundle-compiler.md`)**: `viable_via_unlock` (and legacy `infeasible_with_mus`) now compiles a full **`Status: Conditional — Unlock Required`** blueprint (honest baseline deficit + target profit, 3 explicit condition checklists `Boundary / Precondition / Necessary`, AND-bundled `P1/P2/P3` Multi-Path Profit Table with `L1_tactical..L4_moonshot_math` badges + 1D MUS fallback, executable Phase 0 cheap unlock probes, **HARD-LOCKED Phase 1 Go-Live DAG**, and probe-ready `execution-kit.md`). Strictly reserves `Status: Terminated / Archived` for `hard_prohibited` (mandatory **Compliant / Jurisdictional Alternative Boundary**) and `retired_by_human` (legacy `killed_human_override`).
+- **Conditional-Unlock & Anti-Sycophancy Validator (`scripts/validate_plan.mjs`)**: Added `conditional_unlock` mode enforcing 3 condition checklists, profit-unlock table, Phase-0 probe-before-spend lock (`ERR_UNMET_PRECONDITION_SPEND`), and contract-driven `ERR_NAKED_VETO`, `ERR_VAGUE_UNLOCK`, `ERR_TAUTOLOGICAL_UNLOCK`, `ERR_DIFFICULTY_UNDERSTATED`, `ERR_UNLOCK_MATH_SHORTFALL`, `ERR_FAKE_GREENLIGHT`, `ERR_SILENT_C_HARD_BYPASS`, `ERR_MISCLASSIFIED_HARD_PROHIBITED`, and `ERR_ILLEGAL_UNLOCK_ATTEMPT`.
+- **Mode 2B Positive Precondition Unlock (`scripts/hook.mjs`, `references/conflict-reopen.md`)**: Auto-triggers `Mode 2B (Positive Precondition Unlock)` when verified preconditions flip `met` (zero false positives on negated/device prompts); adds `direction` (`conflict_breach | precondition_unlocked`) to `reopen_triggers.v1` and expands Gate L3-A to 3-way `Pivot | Hold as Conditional Unlock | Retire`.
+
+### Fixed
+- **Boundary-Scoped `L3` Sweep & Constructive Headers (`scripts/validate_plan.mjs`)**: Fixed `extractL3BannedTokens` token bleed inside `reopen_if` tails; excluded `status: "unlocked_by_evidence"` scoped tokens (requiring `unlock_evidence_id` or `unlocked_by_rev`); accepted `Pause / Pivot / Unlock` labels in Section E and `STOP_HDR`/`STOP_INLINE_MARKER`.
+- **Critic Schema Sync (`references/adversarial-panel.md`, `SKILL.md`)**: Aligned all 3 critic briefs with canonical 5-value `resolution` enum + `block_for_human` + mandatory `breaks_when` & `what_would_make_it_work`; trimmed `SKILL.md` to `~10,000 B <= 10,500 B`.
+
 ## [1.6.0] - 2026-12-09
 
 Hardened hook routing, Deep evidence/task/trace gates (`VP-1..VP-8`), and added the generic plain-text 3-file Strategy-to-Execution Bundle Compiler (`--from-bundle`, zero SQLite dependency, Node 20/22/24 compatible).

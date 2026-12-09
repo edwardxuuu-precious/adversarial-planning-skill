@@ -1276,9 +1276,28 @@ try {
   );
   assert.equal(runCli(["--tier", "deep", "--check-trace", shaTrace, "--plan-sha256", actualSha, wsPlanPath]).status, 0, "VP-6: matching --plan-sha256 must PASS");
   assert.equal(runCli(["--tier", "deep", "--check-trace", shaTrace, "--plan-sha256", "0".repeat(64), wsPlanPath]).status, 1, "VP-6: mismatched --plan-sha256 must FAIL");
+
+  // 45. v1.7.0 IT-059: extractL3BannedTokens strips reopen_if tails & skips unlocked_by_evidence; constructive Section E & Pivot/Unlock headers accepted
+  const scopedToks = extractL3BannedTokens([
+    "Banned: `SingleDeckMeta34` — fails baseline; reopen_if: `bundle_aov_72` >= $72.41 USD",
+    "Falsified `OldFlatPack` under 20 lb DIM; 解锁条件: `FlatPackKD5lb` quote <= $4.20",
+    "Unlocked `RevivedPromo` — status: unlocked_by_evidence (EV-001)",
+  ]);
+  assert.ok(scopedToks.includes("SingleDeckMeta34"), "Active banned token must be extracted");
+  assert.ok(scopedToks.includes("OldFlatPack"), "Active CJK-clause banned token must be extracted");
+  assert.ok(!scopedToks.includes("bundle_aov_72"), "IT-059: token inside reopen_if tail MUST NOT bleed into banned list!");
+  assert.ok(!scopedToks.includes("FlatPackKD5lb"), "IT-059: token inside CJK 解锁条件 tail MUST NOT bleed into banned list!");
+  assert.ok(!scopedToks.includes("RevivedPromo"), "IT-059: unlocked_by_evidence entry MUST be skipped!");
+
+  const constructiveDoc = makeValidPlan()
+    .replace(/Reject\s*\/\s*Kill\s*Signal/gi, "Pause / Pivot / Unlock Trigger")
+    .replace(/淘汰\s*\/\s*止损/g, "暂停 / 转向 / 条件解锁")
+    .replace(/Stop\s*\/\s*Fallback/gi, "Pivot / Unlock Gate");
+  const rConstructive = validatePlanContent(constructiveDoc, "deep");
+  assert.equal(rConstructive.ok, true, `IT-059 constructive Section E / Pivot header failed: ${JSON.stringify(rConstructive.errors)}`);
 } finally {
   rmSync(wsDir, { recursive: true, force: true });
 }
 
 rmSync(tmpFixtureDir, { recursive: true, force: true });
-console.log("ALL 44 validate_plan.mjs regression suites (100% self-contained & CI-portable, covering R2..R7 + v1.4/v1.6.0) PASSED.");
+console.log("ALL 45 validate_plan.mjs regression suites (100% self-contained & CI-portable, covering R2..R7 + v1.4/v1.7.0) PASSED.");

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Unified self-verification runner for the verified-planning plugin & standalone skill installs (v1.6.0).
+ * Unified self-verification runner for the verified-planning plugin & standalone skill installs (v1.7.0).
  */
 
 import assert from "node:assert/strict";

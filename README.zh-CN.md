@@ -3,7 +3,7 @@
 [English](./README.md) | 简体中文
 
 [![CI](https://github.com/edwardxuuu-precious/adversarial-planning-skill/actions/workflows/ci.yml/badge.svg)](https://github.com/edwardxuuu-precious/adversarial-planning-skill/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-1.5.0-blue)
+![Version](https://img.shields.io/badge/version-1.6.0-blue)
 ![Node](https://img.shields.io/badge/node-%3E%3D18-brightgreen)
 ![Dependencies](https://img.shields.io/badge/dependencies-zero-success)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
@@ -78,7 +78,7 @@ Stage 5: 落地与强校验    -> 落盘 SSOT、运行 validate_plan.mjs --tier 
 | :--- | :--- |
 | **三端自动路由 Hook**（[`hook.mjs`](./skills/verified-planning/scripts/hook.mjs)） | 同时支持 **Antigravity**（`PreInvocation`）、**Codex**（`UserPromptSubmit`）与 **Claude Code**（`UserPromptSubmit`）。自动读取仓库 `.verified-planning.json` 中的项目级高风险词与 SSOT 路径提示，精准避让代码修复/查资料/兄弟 Skill，支持 `VERIFIED_PLANNING_HOOK=off` 关闭。 |
 | **结构 + 证据 + 仓库 + 轨迹强校验器**（[`validate_plan.mjs`](./skills/verified-planning/scripts/validate_plan.mjs)） | 强制校验：(1) `L1–L4` 台账、`Deep` 档 `L1` 有效日历 `YYYY-MM-DD` 日期与来源指针、框架模块、SOP 门禁、任务列可观测 DoD 与停损规则、Section E 采纳/迭代/淘汰裁决及 `Forced-Lite` 横幅（治理头缺失告警）；(2) `--workspace <dir>` 防越界本地断链、未标 `Superseded` 旧方案（`--strict-workspace`）及延迟/不匹配同步告警；(3) `--sweep-l3` 同步清扫主文档自身与全仓库（支持 `--sweep-ext`）中残留的 `L3` 禁用词与 `forbiddenTerms`；(4) `--check-trace <jsonl>` 防伪造的 `Deep` 过程审计轨迹校验。 |
-| **统一回归自检 & 双轨评测集**（[`verify_all.mjs`](./skills/verified-planning/scripts/verify_all.mjs) & [`evals/`](./evals/README.md)） | **214 条 Hook 分类用例 + 11 套 E2E 并发/Claude/配置套件 + 41 套 Validator 回归套件 + 6 场景三端 JSONL Transcript+Outcome 双轨评测 + CI 实检黄金样例与轨迹**，零依赖 `<1s` 跑完。 |
+| **统一回归自检 & 双轨评测集**（[`verify_all.mjs`](./skills/verified-planning/scripts/verify_all.mjs) & [`evals/`](./evals/README.md)） | **239 条 Hook 分类用例 + 13 套 E2E 并发/Claude/配置套件 + 44 套 Validator 回归套件 + 10 套 3 文件编译器与契约哈希套件 + 6 场景三端 JSONL Transcript+Outcome 双轨评测 + CI 实检黄金样例与轨迹**，零依赖 `<1s` 跑完。 |
 
 ---
 

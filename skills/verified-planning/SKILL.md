@@ -5,7 +5,7 @@ license: MIT
 compatibility: Requires Node.js >=18 (zero external dependencies). Works with Antigravity, OpenAI Codex, and Claude Code.
 metadata:
   author: edwardxuuu-precious
-  version: "1.5.1"
+  version: "1.6.0"
 ---
 
 # Verified Planning
@@ -19,6 +19,7 @@ Turn a project goal into an adversarially verified single-source-of-truth (SSOT)
 - **Channels**: (1) Automatic Hook (`hooks.json` `PreInvocation` on Antigravity; `$CODEX_HOME/hooks.json` `UserPromptSubmit` on Codex; `~/.claude/settings.json` `UserPromptSubmit` on Claude Code via `scripts/hook.mjs`; disable with `VERIFIED_PLANNING_HOOK=off`); (2) explicit `$verified-planning` / `/verified-planning`; (3) implicit discovery.
 - **Route IN**: creating/overhauling a framework, roadmap, SOP, or phased task list (**Mode 1**); consolidating competing plans (**Mode 1**); resolving new facts/policy changes contradicting an active plan (**Mode 2**).
 - **Route OUT (never hijack)**: 0→1 product/market validation (e.g., `product-discovery-loop`); one-off fact checks (e.g., `research`); direct code/bug fixes (e.g., `poteto-mode` or direct execution); code interface/type sketches (e.g., `architect`); autonomous multi-PR engineering loops (e.g., `figure-it-out`); ongoing execution of an existing plan (e.g., `project-iteration-loop` / `orchestrate-projects` / direct execution); mechanical ticket export (`to-tickets`); trivial Q&A, translation, or git ops.
+- **Handoff Compiler (`--from-bundle`)**: when compiling an upstream plain-text `execution_handoff.v1.json` + JSONL snapshot into a 3-file kit (`master-plan.md`, `execution-kit.md`, `unit-econ-receipt.json`, zero SQLite) with `ERR_PROSE_METRIC_DRIFT` & `reopen_triggers.v1` checks, read [references/bundle-compiler.md](references/bundle-compiler.md) and run `scripts/compile_handoff.mjs`.
 - **Calibration**: read [references/examples-and-antipatterns.md](references/examples-and-antipatterns.md) for concrete trigger examples and 9 Good (✅) vs Bad (❌) step pairs.
 
 ## 2. Deterministic Tier Selection (`Lite` | `Standard` | `Deep`)

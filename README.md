@@ -3,7 +3,7 @@
 English | [简体中文](./README.zh-CN.md)
 
 [![CI](https://github.com/edwardxuuu-precious/adversarial-planning-skill/actions/workflows/ci.yml/badge.svg)](https://github.com/edwardxuuu-precious/adversarial-planning-skill/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-1.5.0-blue)
+![Version](https://img.shields.io/badge/version-1.6.0-blue)
 ![Node](https://img.shields.io/badge/node-%3E%3D18-brightgreen)
 ![Dependencies](https://img.shields.io/badge/dependencies-zero-success)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
@@ -78,7 +78,7 @@ When execution discovers a fact, API limit (`403`/deprecation), or policy change
 | :--- | :--- |
 | **Three-Runtime Auto-Trigger Hook** ([`hook.mjs`](./skills/verified-planning/scripts/hook.mjs)) | Works across **Antigravity** (`PreInvocation`), **Codex** (`UserPromptSubmit`), and **Claude Code** (`UserPromptSubmit`). Reads optional repo-local `.verified-planning.json` for project-specific `deepTriggerKeywords` & SSOT path hints, ignores code fixes / one-off lookups / sibling skills, and supports `VERIFIED_PLANNING_HOOK=off`. |
 | **Structural, Evidence, Workspace & Trace Validator** ([`validate_plan.mjs`](./skills/verified-planning/scripts/validate_plan.mjs)) | Enforces: (1) `L1–L4` ledger, `Deep` `L1` valid calendar `YYYY-MM-DD` date + concrete source/probe provenance, framework modules, SOP gates, numbered task tables with observable DoD & Stop rules, Section E Adopt/Iterate/Reject verdicts, `Forced-Lite` banners (and Governance Metadata warnings); (2) `--workspace <dir>` workspace-contained local link checks, un-superseded legacy plan detection (`--strict-workspace`), and deferred/mismatched tracker warnings; (3) `--sweep-l3` same-file + workspace residual scan (`--sweep-ext`) for banned `L3` tokens & `.verified-planning.json` `forbiddenTerms`; (4) `--check-trace <jsonl>` tamper-resistant Deep process audit trail verification. |
-| **Unified Self-Test & Dual-Grader Eval Suites** ([`verify_all.mjs`](./skills/verified-planning/scripts/verify_all.mjs) & [`evals/`](./evals/README.md)) | **214 hook classification cases + 11 E2E concurrency/Claude/config hook suites + 41 validator regression suites + 6 golden Transcript+Outcome dual-grader eval scenarios (Claude Code / Codex / Antigravity JSONL) + CI-validated sample Deep plan & trace JSONL** — all running in `<1s` with zero npm dependencies. |
+| **Unified Self-Test & Dual-Grader Eval Suites** ([`verify_all.mjs`](./skills/verified-planning/scripts/verify_all.mjs) & [`evals/`](./evals/README.md)) | **239 hook classification cases + 13 E2E concurrency/Claude/config hook suites + 44 validator regression suites + 10 bundle-compiler & contract-parity suites + 6 golden Transcript+Outcome dual-grader eval scenarios (Claude Code / Codex / Antigravity JSONL) + CI-validated sample Deep plan & trace JSONL** — all running in `<1s` with zero npm dependencies. |
 
 ---
 
@@ -170,7 +170,7 @@ export VERIFIED_PLANNING_HOOK=off
 
 ```text
 .
-├── plugin.json                                        # Antigravity plugin manifest (v1.5.0)
+├── plugin.json                                        # Antigravity plugin manifest (v1.6.0)
 ├── hooks.json                                         # Antigravity PreInvocation hook registration
 ├── install.sh                                         # Cross-runtime installer & uninstaller (Antigravity/Codex/Claude Code)
 ├── LICENSE                                            # MIT License
@@ -197,8 +197,10 @@ export VERIFIED_PLANNING_HOOK=off
     └── scripts/
         ├── hook.mjs                                   # Three-runtime auto-trigger hook with .verified-planning.json support
         ├── validate_plan.mjs                          # Structural, Deep L1 provenance, --workspace, --sweep-l3 & --check-trace gate
-        ├── test_hook.mjs                              # 214 classification + 11 E2E/concurrency/Claude/config suites
-        ├── test_validator.mjs                         # 41 structural, workspace, L3 sweep & trace regression suites
+        ├── compile_handoff.mjs                        # Plain-text 3-file handoff bundle compiler (zero SQLite)
+        ├── test_hook.mjs                              # 239 classification + 13 E2E/concurrency/Claude/config suites
+        ├── test_validator.mjs                         # 44 structural, workspace, L3 sweep, handoff & trace regression suites
+        ├── test_compiler.mjs                          # 10 compiler, ERR_PROSE_METRIC_DRIFT & contract parity suites
         └── verify_all.mjs                             # Unified test, eval, manifest, link & portability runner
 ```
 

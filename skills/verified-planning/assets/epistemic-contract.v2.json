@@ -1,0 +1,275 @@
+{
+  "schema_version": "epistemic-contract.v2",
+  "contract_version": "2.0.0",
+  "owner_plugin": "research-core",
+  "naming_convention": "snake_case",
+  "enums": {
+    "source_type": [
+      "primary_owner",
+      "independent_direct",
+      "first_party_claim",
+      "first_hand_debrief",
+      "secondary_analysis",
+      "discovery_only"
+    ],
+    "access_status": [
+      "read",
+      "partial",
+      "inaccessible",
+      "stale"
+    ],
+    "block_reason": [
+      "blocked_403",
+      "rate_limited_429",
+      "anti_bot_html",
+      "missing",
+      "paywall",
+      "other"
+    ],
+    "read_scope": [
+      "full",
+      "partial_section",
+      "structured_api",
+      "surface_only"
+    ],
+    "epistemic_state": [
+      "owner_input",
+      "observed_fact",
+      "source_backed_claim",
+      "inference",
+      "hypothesis",
+      "contested",
+      "unknown",
+      "overturned",
+      "validated_outcome"
+    ],
+    "challenge_resolution": [
+      "unresolved",
+      "retain",
+      "narrow",
+      "contested",
+      "overturn_to_l3"
+    ],
+    "evidence_relation": [
+      "supports",
+      "refutes",
+      "qualifies",
+      "context",
+      "conflicts"
+    ],
+    "evidence_disposition": [
+      "included",
+      "pending",
+      "duplicate",
+      "excluded"
+    ],
+    "importance": [
+      "key",
+      "supporting",
+      "background"
+    ],
+    "counter_status": [
+      "reviewed",
+      "not_applicable",
+      "pending"
+    ],
+    "review_status": [
+      "pending",
+      "passed",
+      "partial",
+      "failed"
+    ],
+    "matrix_status": [
+      "viable",
+      "viable_narrow",
+      "conditional",
+      "unverified",
+      "blocked",
+      "not_viable"
+    ],
+    "stage_a_verdict_status": [
+      "go",
+      "conditional",
+      "infeasible_with_mus",
+      "killed_human_override",
+      "paused_desk_ceiling",
+      "epistemic_wall"
+    ],
+    "claim_kind": [
+      "fact",
+      "constraint",
+      "hypothesis",
+      "preference",
+      "calculation"
+    ]
+  },
+  "tiers": {
+    "FAST": {
+      "target_csu": 15,
+      "min_barriers": 4,
+      "api_cap_usd": 2.0,
+      "dim_floor": 1,
+      "dim_min_covered": 6,
+      "dim_max_share_pct": 30
+    },
+    "STANDARD": {
+      "target_csu": 40,
+      "min_barriers": 8,
+      "api_cap_usd": 6.0,
+      "dim_floor": 2,
+      "dim_min_covered": 12,
+      "dim_max_share_pct": 22
+    },
+    "DEEP_100": {
+      "target_csu": 100,
+      "min_barriers": 15,
+      "api_cap_usd": 12.0,
+      "dim_floor": 3,
+      "dim_min_covered": 12,
+      "dim_max_share_pct": 18
+    }
+  },
+  "dimensions": [
+    "demand_behavioral_proof",
+    "alternatives_net_burden",
+    "buyer_wtp_pricing",
+    "competition_moat",
+    "distribution_cac_creative",
+    "unit_econ_cashflow",
+    "supply_build_ops",
+    "compliance_ip_platform",
+    "product_fulfillment_ux",
+    "retention_ltv_expansion",
+    "timing_macro_second_order",
+    "execution_poc_premortem"
+  ],
+  "channel_profiles": [
+    "dtc_cold_meta",
+    "b2b_oem_outbound",
+    "crowdfund_marketplace",
+    "generic_custom"
+  ],
+  "patterns": {
+    "worker_sentinel_regex": "^\\[WORKFLOW-WORKER skill=[a-z0-9_-]+ role=[a-z0-9_-]+ round=\\d+ no-hooks\\]\\r?\\n",
+    "anchor_hash_format": "^sha256:[0-9a-f]{64}$",
+    "independence_key_regex": "^[a-z0-9][a-z0-9.-]*:[a-z0-9][a-z0-9._-]*:[a-z0-9._-]+(:[a-z0-9._-]+)?$",
+    "hypothesis_id_regex": "^H-\\d{3,}$",
+    "manifest_sha256_regex": "^[0-9a-f]{64}$",
+    "iso_date_regex": "^\\d{4}-\\d{2}-\\d{2}$"
+  },
+  "novelty_thresholds": {
+    "cjk_char_3gram_jaccard_max": 0.28,
+    "ascii_word_3gram_jaccard_max": 0.35,
+    "body_near_dedup_max": 0.7
+  },
+  "canonical_keys": {
+    "record_id": "id",
+    "source_pointer": "source_ref",
+    "url_hash": "canonical_url_hash",
+    "payload_hash": "content_sha256",
+    "raw_file": "artifact_path",
+    "observed_date": "observed_at",
+    "worker_id": "worker_session_id",
+    "anchor_hash": "anchor_sha256",
+    "priors_hash": "priors_snapshot_hash",
+    "root_intent": "root_intent",
+    "hypothesis_id": "hypothesis_id",
+    "counter_target": "target_claim_id",
+    "evidence_relation": "relation"
+  },
+  "fitting_evidence_rules": {
+    "strong_claim_states": [
+      "observed_fact",
+      "source_backed_claim",
+      "validated_outcome"
+    ],
+    "accessible_statuses": [
+      "read",
+      "partial"
+    ],
+    "disallowed_source_types_for_strong_claims": [
+      "discovery_only"
+    ],
+    "disallowed_source_types_for_observed_fact": [
+      "discovery_only",
+      "secondary_analysis"
+    ],
+    "disallowed_read_scopes_for_strong_claims": [
+      "surface_only"
+    ],
+    "placeholder_reviewers": [
+      "unassigned",
+      "tbd",
+      "todo",
+      "none",
+      "n/a",
+      "na",
+      "null",
+      "unknown",
+      "pending"
+    ],
+    "min_markdown_non_ws_chars": 40
+  },
+  "vp_drawer_projection": {
+    "L1": "epistemic_state in {observed_fact, validated_outcome}, OR (source_backed_claim AND source_type in {primary_owner, first_hand_debrief}) with access_status in {read, partial} and valid TTL",
+    "L2": "source_backed_claim AND source_type in {independent_direct, secondary_analysis} (must carry population/transfer note; correlation != causation)",
+    "L3": "epistemic_state == overturned OR challenge_resolution == overturn_to_l3 (exports banned_tokens[] to --sweep-l3)",
+    "L4": "epistemic_state in {hypothesis, inference} (unverified project causality; exports to Section E; pure math over L1 inputs stays L1)",
+    "CONTESTED": "epistemic_state == contested (>=2 distinct independence_key chains with conflicting relation)",
+    "QUARANTINED": "epistemic_state in {owner_input, unknown} OR access_status in {inaccessible, stale} OR source_type == discovery_only OR read_scope == surface_only (never L1, never auto-KILL)"
+  },
+  "anti_bot_markers": [
+    "<!doctype",
+    "<html",
+    "<head",
+    "just a moment...",
+    "verifying your connection",
+    "attention required! | cloudflare",
+    "cf-browser-verification",
+    "px-captcha",
+    "perimeterx",
+    "enable javascript and cookies",
+    "access to this page has been denied"
+  ],
+  "legacy_mappings": {
+    "source_type_aliases": {
+      "first_party_statement": "first_party_claim",
+      "official_claim": "first_party_claim",
+      "search_snippet_only": "discovery_only",
+      "api_verified_scrape": "independent_direct",
+      "executed_model": "primary_owner",
+      "poc_1p_result": "first_hand_debrief"
+    },
+    "access_status_aliases": {
+      "full_ok": "read",
+      "blocked": "inaccessible",
+      "blocked_403": "inaccessible",
+      "rate_limited_429": "inaccessible",
+      "anti_bot_html": "inaccessible",
+      "bot_walled": "inaccessible",
+      "missing": "inaccessible"
+    },
+    "read_scope_aliases": {
+      "full_doc": "full",
+      "full section": "partial_section",
+      "section": "partial_section",
+      "transcript_segment": "partial_section",
+      "live_probe": "structured_api",
+      "snippet": "surface_only",
+      "snippet_only": "surface_only",
+      "homepage_only": "surface_only",
+      "metadata": "surface_only",
+      "metadata_only": "surface_only",
+      "inaccessible": "surface_only"
+    },
+    "challenge_resolution_aliases": {
+      "lower_confidence": "narrow",
+      "overturn": "overturn_to_l3",
+      "unknown": "unresolved"
+    },
+    "evidence_relation_aliases": {
+      "limits": "qualifies",
+      "background": "context"
+    }
+  }
+}

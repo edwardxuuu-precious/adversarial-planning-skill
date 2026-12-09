@@ -1,20 +1,35 @@
 #!/usr/bin/env node
 /**
- * Structural, evidence-provenance, workspace, L3-sweep, and audit-trace quality gate
- * for verified-planning SSOT deliverables (v1.5.1).
+ * Structural, evidence-provenance, workspace, L3-sweep, handoff, and audit-trace quality gate
+ * for verified-planning SSOT deliverables (v1.6.0).
  *
  * Usage:
  *   node validate_plan.mjs <plan.md> [--tier lite|standard|deep]
  *     [--workspace <dir>] [--strict-workspace] [--sweep-l3] [--sweep-ext .md,.txt,.json]
- *     [--config <path>] [--check-trace <trace.jsonl>]
+ *     [--config <path>] [--check-trace <trace.jsonl>] [--plan-sha256 <hex>] [--min-rounds <N>]
+ *     [--handoff <execution_handoff.v1.json> | --from-bundle <execution_handoff.v1.json>]
  */
 
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
+const VALIDATOR_DIR = dirname(fileURLToPath(import.meta.url));
+const CONTRACT_PATH = resolve(VALIDATOR_DIR, "..", "assets", "epistemic-contract.v2.json");
+export const EXPECTED_CONTRACT_SHA256 = "sha256:48ed99209fb0bf96293dd6cf563580b5bf478921d02bb8de6779ae1abd0577a0";
+
 const VALID_TIERS = ["lite", "standard", "deep"];
 const MAX_SWEEP_FILE_BYTES = 4 * 1024 * 1024; // 4MB safety cap per swept file
+const PREFIXED_SHA256_RE = /^sha256:[0-9a-f]{64}$/;
+const BARE_SHA256_RE = /^[0-9a-f]{64}$/i;
+
+export function loadVendoredContract() {
+  const buf = readFileSync(CONTRACT_PATH);
+  const sha256 = "sha256:" + createHash("sha256").update(buf).digest("hex");
+  const data = JSON.parse(buf.toString("utf8").replace(/^\uFEFF/, ""));
+  return { path: CONTRACT_PATH, sha256, data };
+}
 
 // Stub / placeholder cells (rejected in L1-L4 ledger, SOP gates, Acceptance cells, and trace evidence)
 const STUB_CELL = /^(?:待补充|待定|暂定|待确认|无|空|略|tbd|todo|n\/a|na|none|null|ok|-+|--+|—+|\.{2,})$/i;
@@ -37,8 +52,14 @@ const EXCLUSION_HEADING = /^#{1,4}\s+.*(?:exclusions?|non-?goals?|out\s+of\s+sco
 const DRAFT_BANNER_RE = /DRAFT\s*\/\s*UNVERIFIED/i;
 const DRAFT_BANNER_NEGATED = /(?:(?:并非|不是|非)\s*|not\s+|no\s+longer\s+)DRAFT\s*\/\s*UNVERIFIED/i;
 
-// Concrete Deep L1 provenance pointer
-const L1_PROVENANCE_RE = /(?:https?:\/\/\S+|(?:[\w.-]+\/[\w./-]+\.[a-z0-9]{1,8}|[\w./-]+\.(?:md|json|jsonl|mjs|cjs|py|yml|yaml|liquid|sql|sh|xml|csv|toml|cfg|conf|log))\b|`[^`]*(?:[\/\s]|[\w-]\.(?:md|json|mjs|ts|tsx|py|sh|liquid|sql|xml|yml)|--[a-z])[^`]*`|\b(?:HTTP\s*[1-5]\d{2}|exit\s*0|p(?:50|95|99)\s*(?:=|at|<|>|≤|≥)?\s*\d|RFC\s*\d+|v20\d{2}[-.]\d{2}|APM\s+logs?|Datadog|Search\s+Central|Webmaster|DOJ\s+v\.|official\s+(?:docs?|documentation|policy|spec|changelog)|docs?\s+confirm|changelog|release\s+notes|repo\s+probe|live\s+probe|telemetry|audit\s+log|source\s*:|export\s+confirm)\b|官方(?:文档|政策|条款|规范)?|现网(?:抓包|实测)|实测(?:发现|确认|数据|输出)?|抓包|庭审|源码|日志|来源\s*[:：]|依据\s*[:：]|文档|政策|条款)/i;
+// Concrete Deep L1 provenance pointer (v1.6.0 VP-4: bare CJK 文档/政策/条款/日志/源码 removed!)
+const L1_PROVENANCE_RE = /(?:https?:\/\/\S+|\[(?:EV|CLM|CNT|ADV)-[A-Z0-9_-]+\]|(?:[\w.-]+\/[\w./-]+\.[a-z0-9]{1,8}|[\w./-]+\.(?:md|json|jsonl|mjs|cjs|py|yml|yaml|liquid|sql|sh|xml|csv|toml|cfg|conf|log))\b|`[^`]*(?:[\/\s]|[\w-]\.(?:md|json|mjs|ts|tsx|py|sh|liquid|sql|xml|yml)|--[a-z])[^`]*`|\b(?:HTTP\s*[1-5]\d{2}|exit\s*0|p(?:50|95|99)\s*(?:=|at|<|>|≤|≥)?\s*\d|RFC\s*\d+|CFR\s*\d+|U\.S\.C\.|ISO\s*\d+|ASTM\s*[A-Z]\d+|HTS\s*\d{4}|v20\d{2}[-.]\d{2}|APM\s+logs?|Datadog|Search\s+Central|Webmaster|DOJ\s+v\.|official\s+(?:docs?|documentation|policy|spec|changelog)|docs?\s+confirm|changelog|release\s+notes|repo\s+probe|live\s+probe|telemetry|audit\s+log|source\s*:|export\s+confirm)\b|官方(?:文档|政策|条款|规范|公告|变更日志)(?:\s*[（(:：《]|\s*v?\d|\s*(?:确认|明确|发布|显示|彻底退役))|现网(?:抓包|实测)|实测(?:发现|确认|数据|输出|日志|返回)|抓包(?:确认|显示|返回)|庭审(?:证词|记录)|源码\s*[:：（(]|日志\s*[:：（(]|来源\s*[:：]|依据\s*[:：])/i;
+
+// Positive observability indicator for Deep Phase 0-1 task DoD cells (VP-5)
+const OBSERVABLE_DOD_RE = /(?:\d|%|[<>≤≥]=?|https?:\/\/|\[(?:EV|CLM|CNT|ADV)-[A-Z0-9_-]+\]|\.(?:md|json|jsonl|csv|xml|html|pdf|sql|py|mjs|js|ts|tsx|yml|yaml|png|webp|jpg|svg|log|txt|sh|tsv|xlsx)\b|\b(?:exit\s*\d+|HTTP\s*\d{3}|SHA(?:256)?|JSON|JSONL|CSV|SQL|CLI|API|PR|diff|pytest|npm|node|curl|grep|rg|psql|playwright|linter|sign-?off|written|recorded|receipt|screenshot|pass(?:es|ed)?\s+\d|skipped\s+per\s+l3|zero\s+(?:errors?|duplicates?|conflicts?|violations?|residuals?|hits?|drift)|0\s*(?:errors?|duplicates?|conflicts?|violations?|residuals?|hits?|px))\b|退出码|返回\s*\d|写出|写入|输出|生成|命中数|签字|书面确认|截图|实测|抓包|复测|清单|报告|校验通过|零报错|零违规|零冲突|零残留|无溢出|已移出|已同步|已记录)/i;
+
+// Measurable threshold indicator for Deep Section E Adopt/Reject verification rules (VP-5)
+const MEASURABLE_VERDICT_RE = /(?:\d|%|[<>≤≥]=?|=|\b(?:zero|any\s+duplicate|exit\s*0|ban(?:ned)?|suspended|403|404|5xx|rollback|compliance_block)\b|零|任一|封号|停服|禁用|退出码|回滚)/i;
 
 // Tech-layer false positive guard for L1-L4 evidence detection
 const TECH_LAYER_NOISE = /\bL[1-4]\s+(?:cache|switch|router|bgp|tcp|udp|load\s+balancer|network|protocol|forwarding|vlan)\b/i;
@@ -624,6 +645,7 @@ function findL4VerdictTablesAndSections(text, tables, evidenceTableIndices, sopT
   const hasTriplet = (chunk) => ADOPT_RE.test(chunk) && ITERATE_RE.test(chunk) && REJECT_RE.test(chunk);
   const l4TableIndices = new Set();
   let validL4Found = false;
+  let l4HasNumericThresholds = false;
 
   const EVIDENCE_LEDGER_HDR = /(?:\b(?:level|tier)\b|证据层级|证据等级|分级|层级)/i;
   tables.forEach((tbl, idx) => {
@@ -637,7 +659,19 @@ function findL4VerdictTablesAndSections(text, tables, evidenceTableIndices, sopT
     const isL4Table = L4_TABLE_HDR_RE.test(hdrText) || (L4_HEADING_RE.test(tbl.heading) && !EVIDENCE_LEDGER_HEADING_RE.test(tbl.heading));
     if (isL4Table && hasTriplet(hdrText)) {
       l4TableIndices.add(idx);
-      if (substantiveRows.length >= 1) validL4Found = true;
+      if (substantiveRows.length >= 1) {
+        validL4Found = true;
+        const adoptCol = tbl.headers.findIndex((h) => ADOPT_RE.test(h));
+        const rejectCol = tbl.headers.findIndex((h, ci) => ci !== adoptCol && REJECT_RE.test(h));
+        if (adoptCol >= 0 && rejectCol >= 0) {
+          const allMeasurable = substantiveRows.every(
+            (r) => MEASURABLE_VERDICT_RE.test(r[adoptCol] || "") && MEASURABLE_VERDICT_RE.test(r[rejectCol] || "")
+          );
+          if (allMeasurable) l4HasNumericThresholds = true;
+        } else if (substantiveRows.every((r) => MEASURABLE_VERDICT_RE.test(r.join(" ")))) {
+          l4HasNumericThresholds = true;
+        }
+      }
       return;
     }
     if (substantiveRows.length >= 1) {
@@ -645,6 +679,9 @@ function findL4VerdictTablesAndSections(text, tables, evidenceTableIndices, sopT
       if (L4_HEADING_RE.test(tbl.heading) && !EVIDENCE_LEDGER_HEADING_RE.test(tbl.heading) && hasTriplet(rowText)) {
         l4TableIndices.add(idx);
         validL4Found = true;
+        if (substantiveRows.every((r) => MEASURABLE_VERDICT_RE.test(r.join(" ")))) {
+          l4HasNumericThresholds = true;
+        }
       }
     }
   });
@@ -670,13 +707,21 @@ function findL4VerdictTablesAndSections(text, tables, evidenceTableIndices, sopT
         const body = bodyLines.join("\n");
         if (bodyLines.length >= 2 && hasTriplet(body)) {
           validL4Found = true;
+          const adoptLines = bodyLines.filter((l) => ADOPT_RE.test(l));
+          const rejectLines = bodyLines.filter((l) => REJECT_RE.test(l));
+          if (
+            adoptLines.some((l) => MEASURABLE_VERDICT_RE.test(l)) &&
+            rejectLines.some((l) => MEASURABLE_VERDICT_RE.test(l))
+          ) {
+            l4HasNumericThresholds = true;
+          }
           break;
         }
       }
     }
   }
 
-  return { validL4Found, l4TableIndices };
+  return { validL4Found, l4HasNumericThresholds, l4TableIndices };
 }
 
 export function loadProjectConfig(configPath) {
@@ -711,10 +756,14 @@ function findRepoRoot(startDir) {
   return resolve(startDir);
 }
 
-function isValidTraceEvidence(ev) {
+const TRACE_EVIDENCE_POINTER_RE = /(?:https?:\/\/\S+|\[(?:EV|CLM|CNT|ADV)-[A-Z0-9_-]+\]|(?:[\w.-]+\/[\w./-]+\.[a-z0-9]{1,8}|[\w./-]+\.(?:md|json|jsonl|mjs|cjs|ts|tsx|js|py|yml|yaml|sql|sh|csv|log))(?::\d+)?|`[^`]{2,}`|\d|\b(?:gate\s*2|exit\s*0|option\s*\([abc]\+?\)|unique\s+constraint|in-memory|transactional\s+outbox|postgres(?:ql)?|changelog|official|policy|nexus|telemetry|apm|probe|verified|approved)\b|实测|抓包|官方文档|条款|退出码|日志|签字|确认)/i;
+
+function isValidTraceEvidence(ev, strictDeep = false) {
   if (typeof ev !== "string") return false;
   const cleaned = ev.trim();
-  return cleaned.length >= 4 && !STUB_CELL.test(cleaned);
+  if (STUB_CELL.test(cleaned)) return false;
+  if (!strictDeep) return cleaned.length >= 4;
+  return cleaned.length >= 12 && TRACE_EVIDENCE_POINTER_RE.test(cleaned);
 }
 
 function compareTraceTimestamps(tsA, tsB) {
@@ -733,10 +782,11 @@ function compareTraceTimestamps(tsA, tsB) {
 
 /**
  * Validate optional process audit trail JSONL file (planning-trace.jsonl).
- * Strictly enforces ISO/calendar dates, single-stage names, non-stub evidence, >=2 distinct critic roles
- * (including labeled sequential_fallback:<role>), final Gate 2 human approval, and monotonic ordering.
+ * v1.6.0 (VP-6): Deep tier strictly requires all 3 canonical critic roles (no generic critic_1/critic_2),
+ * >=12-char pointer evidence, stage4 post-expansion task audit after gate2, monotonic ordering,
+ * plus optional planSha256 and minRounds verification.
  */
-export function validateTraceLog(tracePath, tier = "deep") {
+export function validateTraceLog(tracePath, tier = "deep", traceOptions = {}) {
   const errors = [];
   const warnings = [];
   if (!existsSync(tracePath)) {
@@ -792,27 +842,28 @@ export function validateTraceLog(tracePath, tier = "deep") {
     const SKIPPED_OR_NEG_VERDICT = /^(?:skip|bypass|none|ignore|unapprov|reject|fail|todo|tbd|n\/a|pending|defer|not[_ -]?run)/i;
     const POSITIVE_GATE2_VERDICT = /^(?:approved|confirmed|tweak_approved)$/i;
     const HUMAN_ACTOR = /^(?:human|owner|user)$/i;
-    const CRITIC_ACTOR = /^(?:fact_policy_hunter|reality_feasibility_breaker|strategy_skeptic|sequential_fallback:(?:fact_policy_hunter|reality_feasibility_breaker|strategy_skeptic)|critic[-_]\w+)$/i;
+    const CANONICAL_CORE_ROLES = ["fact_policy_hunter", "reality_feasibility_breaker", "strategy_skeptic"];
+    const CANONICAL_CRITIC_RE = /^(?:sequential_fallback:)?(fact_policy_hunter|reality_feasibility_breaker|strategy_skeptic)$/i;
 
     const stage1NegRecords = records.filter(
       (r) =>
         /^stage\s*1$/i.test(r.stage.trim()) &&
         /(?:negative|disconfirm|ban|policy|deprecation|red[_-]?line|probe)/i.test(r.action) &&
         !SKIPPED_OR_NEG_VERDICT.test(r.verdict.trim()) &&
-        isValidTraceEvidence(r.evidence)
+        isValidTraceEvidence(r.evidence, true)
     );
 
     const stage3CriticRecords = records.filter(
       (r) =>
         /^stage\s*3$/i.test(r.stage.trim()) &&
-        CRITIC_ACTOR.test(r.actor.trim()) &&
+        CANONICAL_CRITIC_RE.test(r.actor.trim()) &&
         !SKIPPED_OR_NEG_VERDICT.test(r.verdict.trim()) &&
-        isValidTraceEvidence(r.evidence)
+        isValidTraceEvidence(r.evidence, true)
     );
-    // Normalize sequential_fallback:<role> -> <role> so duplicating one role never counts as 2 distinct critics!
     const distinctCritics = new Set(
       stage3CriticRecords.map((r) => r.actor.trim().toLowerCase().replace(/^sequential_fallback:/, ""))
     );
+    const missingRoles = CANONICAL_CORE_ROLES.filter((role) => !distinctCritics.has(role));
 
     const allGate2Records = records.filter((r) => /^gate\s*2$/i.test(r.stage.trim()));
     const finalGate2 = allGate2Records.length > 0 ? allGate2Records[allGate2Records.length - 1] : null;
@@ -820,27 +871,41 @@ export function validateTraceLog(tracePath, tier = "deep") {
       Boolean(finalGate2) &&
       HUMAN_ACTOR.test(finalGate2.actor.trim()) &&
       POSITIVE_GATE2_VERDICT.test(finalGate2.verdict.trim()) &&
-      isValidTraceEvidence(finalGate2.evidence);
+      isValidTraceEvidence(finalGate2.evidence, true);
+
+    const stage4AuditRecords = records.filter(
+      (r) =>
+        /^stage\s*4$/i.test(r.stage.trim()) &&
+        /(?:task[_ -]?audit|post[_ -]?expansion|phase[_ -]?0|feasibility|acceptance)/i.test(r.action) &&
+        !SKIPPED_OR_NEG_VERDICT.test(r.verdict.trim()) &&
+        isValidTraceEvidence(r.evidence, true)
+    );
 
     if (stage1NegRecords.length === 0) {
       errors.push(
-        `TRACE_MISSING_STAGE1_DISCONFIRMATION: Deep trace requires >=1 stage1 negative/disconfirmation search record with non-skipped verdict and substantive evidence.`
+        `TRACE_MISSING_STAGE1_DISCONFIRMATION: Deep trace requires >=1 stage1 negative/disconfirmation search record with non-skipped verdict and >=12-char pointer evidence.`
       );
     }
-    if (distinctCritics.size < 2) {
+    if (missingRoles.length > 0) {
       errors.push(
-        `TRACE_MISSING_STAGE3_CRITIC: Deep trace requires >=2 distinct stage3 critic roles (e.g. fact_policy_hunter + reality_feasibility_breaker, or distinct sequential_fallback:<role>) with non-skipped verdict and substantive evidence.`
+        `TRACE_MISSING_STAGE3_CRITIC: Deep trace requires all 3 canonical stage3 critic roles (missing: [${missingRoles.join(", ")}]; generic critic_1/critic_2 aliases are rejected).`
       );
     }
     if (!hasValidFinalGate2) {
       errors.push(
-        `TRACE_MISSING_GATE2_APPROVAL: Deep trace requires final gate2 record with human/owner/user actor, exact positive verdict (approved|confirmed|tweak_approved), and substantive evidence.`
+        `TRACE_MISSING_GATE2_APPROVAL: Deep trace requires final gate2 record with human/owner/user actor, exact positive verdict (approved|confirmed|tweak_approved), and >=12-char pointer evidence.`
+      );
+    }
+    if (stage4AuditRecords.length === 0) {
+      errors.push(
+        `TRACE_MISSING_STAGE4_TASK_AUDIT: Deep trace requires >=1 stage4 post-expansion task audit record with non-skipped verdict and >=12-char pointer evidence.`
       );
     }
 
-    // Check monotonic ordering across ALL valid timestamps: earliest(stage1) <= earliest(stage3) AND latest(stage3) <= final(gate2)
+    // Check monotonic ordering: earliest(stage1) <= earliest(stage3) AND latest(stage3) <= final(gate2) <= latest(stage4)
     const validS1 = stage1NegRecords.filter((r) => r.tsValid);
     const validS3 = stage3CriticRecords.filter((r) => r.tsValid);
+    const validS4 = stage4AuditRecords.filter((r) => r.tsValid);
     if (validS1.length > 0 && validS3.length > 0 && hasValidFinalGate2 && finalGate2.tsValid) {
       let earliestS1 = validS1[0];
       for (const r of validS1) {
@@ -858,10 +923,322 @@ export function validateTraceLog(tracePath, tier = "deep") {
       if (compareTraceTimestamps(finalGate2.ts, latestS3.ts) < 0) {
         errors.push(`TRACE_OUT_OF_ORDER: final gate2 approval (${finalGate2.ts}) precedes latest stage3 critic (${latestS3.ts}).`);
       }
+      if (validS4.length > 0) {
+        let latestS4 = validS4[0];
+        for (const r of validS4) {
+          if (compareTraceTimestamps(r.ts, latestS4.ts) > 0) latestS4 = r;
+        }
+        if (compareTraceTimestamps(latestS4.ts, finalGate2.ts) < 0) {
+          errors.push(`TRACE_OUT_OF_ORDER: stage4 post-expansion task audit (${latestS4.ts}) precedes final gate2 approval (${finalGate2.ts}).`);
+        }
+      }
+    }
+  }
+
+  // Optional --min-rounds check
+  if (typeof traceOptions?.minRounds === "number" && traceOptions.minRounds > 0) {
+    const distinctRounds = new Set();
+    for (const r of records) {
+      const rv = r.causal_round ?? r.round;
+      if (typeof rv === "number" && Number.isInteger(rv) && rv >= 1) {
+        distinctRounds.add(rv);
+      }
+    }
+    if (distinctRounds.size < traceOptions.minRounds) {
+      errors.push(
+        `TRACE_INSUFFICIENT_ROUNDS: found ${distinctRounds.size} distinct round(s) (< --min-rounds ${traceOptions.minRounds}).`
+      );
+    }
+  }
+
+  // Optional --plan-sha256 binding check (and auto-check if stage5 records plan_sha256)
+  const normalizeHash = (h) => String(h || "").trim().toLowerCase().replace(/^sha256:/, "");
+  const stage5WithHash = records.filter(
+    (r) => /^stage\s*5$/i.test(r.stage.trim()) && typeof r.plan_sha256 === "string" && r.plan_sha256.trim()
+  );
+  if (traceOptions?.expectedPlanSha256) {
+    const expected = normalizeHash(traceOptions.expectedPlanSha256);
+    if (!BARE_SHA256_RE.test(expected)) {
+      errors.push(`TRACE_INVALID_PLAN_SHA256: expected 64-char hex hash, got "${traceOptions.expectedPlanSha256}".`);
+    } else if (stage5WithHash.length === 0) {
+      errors.push(`TRACE_MISSING_PLAN_SHA256: --plan-sha256 passed, but no stage5 record includes "plan_sha256".`);
+    } else {
+      const actual = normalizeHash(stage5WithHash[stage5WithHash.length - 1].plan_sha256);
+      if (actual !== expected) {
+        errors.push(`TRACE_PLAN_SHA256_MISMATCH: stage5 plan_sha256 (${actual}) !== expected (${expected}).`);
+      }
+    }
+  } else if (traceOptions?.actualPlanSha256 && stage5WithHash.length > 0) {
+    const actual = normalizeHash(stage5WithHash[stage5WithHash.length - 1].plan_sha256);
+    const expected = normalizeHash(traceOptions.actualPlanSha256);
+    if (actual !== expected) {
+      errors.push(`TRACE_PLAN_SHA256_MISMATCH: stage5 plan_sha256 (${actual}) !== actual plan file hash (${expected}).`);
     }
   }
 
   return { ok: errors.length === 0, entries: records.length, errors, warnings };
+}
+
+function readJsonlRecordsSafe(filePath, label, errors) {
+  let raw;
+  try {
+    const st = statSync(filePath);
+    if (!st.isFile()) {
+      errors.push(`HANDOFF_INVALID_SNAPSHOT: ${label} is not a regular file.`);
+      return [];
+    }
+    raw = readFileSync(filePath, "utf8").replace(/^\uFEFF/, "");
+  } catch (err) {
+    errors.push(`HANDOFF_SNAPSHOT_UNREADABLE: ${label}: ${err.message}`);
+    return [];
+  }
+  const out = [];
+  const lines = raw.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (!t) continue;
+    try {
+      const parsed = JSON.parse(t);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        errors.push(`HANDOFF_INVALID_JSONL: ${label}:${i + 1} must be a JSON object.`);
+      } else {
+        out.push(parsed);
+      }
+    } catch (err) {
+      errors.push(`HANDOFF_INVALID_JSONL: ${label}:${i + 1}: ${err.message}`);
+    }
+  }
+  return out;
+}
+
+/**
+ * Validate plain-text execution_handoff.v1.json + JSONL snapshots (ZERO SQLite dependency!).
+ * Verifies vendored epistemic-contract.v2 enums, anchor_sha256, reopen_triggers.v1, and detects
+ * stale prose counters (ERR_PROSE_METRIC_DRIFT).
+ */
+export function validateHandoffBundle(handoffPath, planText = "", workspaceDir = null) {
+  const errors = [];
+  const warnings = [];
+  const l3Tokens = [];
+  const absHandoff = resolve(handoffPath);
+  if (!existsSync(absHandoff) || !statSync(absHandoff).isFile()) {
+    return { ok: false, errors: [`HANDOFF_NOT_FOUND: ${handoffPath}`], warnings, l3Tokens, counters: null };
+  }
+
+  let handoff;
+  try {
+    handoff = JSON.parse(readFileSync(absHandoff, "utf8").replace(/^\uFEFF/, ""));
+  } catch (err) {
+    return { ok: false, errors: [`HANDOFF_INVALID_JSON: ${err.message}`], warnings, l3Tokens, counters: null };
+  }
+  if (!handoff || typeof handoff !== "object" || handoff.schema_version !== "execution_handoff.v1") {
+    return { ok: false, errors: [`HANDOFF_INVALID_SCHEMA: expected schema_version "execution_handoff.v1".`], warnings, l3Tokens, counters: null };
+  }
+
+  const { sha256: vendoredSha, data: contract } = loadVendoredContract();
+  if (typeof handoff.contract_sha256 === "string" && handoff.contract_sha256.trim() && handoff.contract_sha256.trim() !== vendoredSha) {
+    errors.push(`HANDOFF_CONTRACT_SHA_MISMATCH: handoff contract_sha256 (${handoff.contract_sha256}) !== vendored (${vendoredSha}).`);
+  }
+
+  const anchorSha = handoff.anchor_contract?.anchor_sha256;
+  if (typeof anchorSha !== "string" || !PREFIXED_SHA256_RE.test(anchorSha)) {
+    errors.push(`HANDOFF_INVALID_ANCHOR_SHA256: anchor_contract.anchor_sha256 must match sha256:<64hex>.`);
+  }
+
+  const verdict = handoff.stage_a_verdict || {};
+  const allowedVerdicts = new Set(contract.enums.stage_a_verdict_status);
+  if (!allowedVerdicts.has(verdict.status)) {
+    errors.push(`HANDOFF_INVALID_VERDICT_STATUS: "${verdict.status}" not in epistemic-contract.v2.`);
+  }
+  if (verdict.tier && !Object.prototype.hasOwnProperty.call(contract.tiers, verdict.tier)) {
+    errors.push(`HANDOFF_INVALID_TIER: "${verdict.tier}" not in FAST|STANDARD|DEEP_100.`);
+  }
+  if (verdict.priors_snapshot_hash != null && !PREFIXED_SHA256_RE.test(String(verdict.priors_snapshot_hash))) {
+    errors.push(`HANDOFF_INVALID_PRIORS_HASH: priors_snapshot_hash must match sha256:<64hex>.`);
+  }
+
+  const sel = handoff.selected_hypothesis;
+  if (sel && typeof sel === "object") {
+    if (sel.channel_profile && !contract.channel_profiles.includes(sel.channel_profile)) {
+      errors.push(`HANDOFF_INVALID_CHANNEL_PROFILE: "${sel.channel_profile}" not in Phase A channel_profiles.`);
+    }
+    if (sel.matrix_status && !contract.enums.matrix_status.includes(sel.matrix_status)) {
+      errors.push(`HANDOFF_INVALID_MATRIX_STATUS: "${sel.matrix_status}" not in epistemic-contract.v2.`);
+    }
+  }
+
+  const handoffDir = realpathSync(dirname(absHandoff));
+  const wsReal = workspaceDir && existsSync(workspaceDir) ? realpathSync(resolve(workspaceDir)) : null;
+  const resolveSnap = (rel, label) => {
+    if (typeof rel !== "string" || !rel.trim()) {
+      errors.push(`HANDOFF_MISSING_SNAPSHOT_REF: missing snapshot_refs.${label}.`);
+      return null;
+    }
+    const candidate = resolve(handoffDir, rel.trim());
+    if (!existsSync(candidate)) {
+      errors.push(`HANDOFF_SNAPSHOT_NOT_FOUND: ${label} -> ${rel}`);
+      return null;
+    }
+    const real = realpathSync(candidate);
+    const bound = wsReal && isInsideWorkspace(wsReal, handoffDir) ? wsReal : handoffDir;
+    if (!isInsideWorkspace(bound, real)) {
+      errors.push(`HANDOFF_SNAPSHOT_OUTSIDE_ROOT: ${label} "${rel}" escapes directory boundary.`);
+      return null;
+    }
+    return real;
+  };
+
+  const refs = handoff.snapshot_refs || {};
+  const claimsFile = resolveSnap(refs.claims_jsonl, "claims_jsonl");
+  const evFile = resolveSnap(refs.evidence_jsonl, "evidence_jsonl");
+  const advFile = resolveSnap(refs.adversarial_jsonl, "adversarial_jsonl");
+
+  const claimsRows = claimsFile ? readJsonlRecordsSafe(claimsFile, "claims_jsonl", errors) : [];
+  const evRows = evFile ? readJsonlRecordsSafe(evFile, "evidence_jsonl", errors) : [];
+  const advRows = advFile ? readJsonlRecordsSafe(advFile, "adversarial_jsonl", errors) : [];
+
+  const allowedStates = new Set(contract.enums.epistemic_state);
+  const allowedSources = new Set(contract.enums.source_type);
+  const allowedAccess = new Set(contract.enums.access_status);
+  const allowedRes = new Set(contract.enums.challenge_resolution);
+
+  for (const c of claimsRows) {
+    if (c.epistemic_state && !allowedStates.has(c.epistemic_state)) {
+      errors.push(`HANDOFF_INVALID_ENUM: claim ${c.id || "?"} epistemic_state "${c.epistemic_state}".`);
+    }
+  }
+  for (const e of evRows) {
+    if (e.source_type && !allowedSources.has(e.source_type)) {
+      errors.push(`HANDOFF_INVALID_ENUM: evidence ${e.id || "?"} source_type "${e.source_type}".`);
+    }
+    if (e.access_status && !allowedAccess.has(e.access_status)) {
+      errors.push(`HANDOFF_INVALID_ENUM: evidence ${e.id || "?"} access_status "${e.access_status}".`);
+    }
+  }
+  for (const a of advRows) {
+    if (a.resolution && !allowedRes.has(a.resolution)) {
+      errors.push(`HANDOFF_INVALID_ENUM: adversarial ${a.id || "?"} resolution "${a.resolution}".`);
+    }
+  }
+
+  const computedCounters = {
+    total_evidence_included: evRows.filter((e) => (e.disposition || "included") === "included").length,
+    total_adversarial_logged: advRows.length,
+    fatal_count: advRows.filter((a) => String(a.severity || "").toLowerCase() === "fatal").length,
+    major_count: advRows.filter((a) => String(a.severity || "").toLowerCase() === "major").length,
+    minor_count: advRows.filter((a) => String(a.severity || "").toLowerCase() === "minor").length,
+    unresolved_fatal: advRows.filter(
+      (a) => String(a.severity || "").toLowerCase() === "fatal" && String(a.resolution || "").toLowerCase() === "unresolved"
+    ).length,
+    distinct_workers: new Set(
+      advRows.map((a) => String(a.worker_session_id || "").trim()).filter(Boolean)
+    ).size,
+  };
+
+  if (handoff.counters && typeof handoff.counters === "object") {
+    for (const [k, actual] of Object.entries(computedCounters)) {
+      if (typeof handoff.counters[k] === "number" && handoff.counters[k] !== actual) {
+        errors.push(
+          `ERR_PROSE_METRIC_DRIFT: handoff.counters.${k} claims ${handoff.counters[k]}, but JSONL snapshot has ${actual}.`
+        );
+      }
+    }
+  }
+
+  if (Array.isArray(handoff.l3_banned_tokens)) {
+    for (const item of handoff.l3_banned_tokens) {
+      const tok = typeof item === "string" ? item.trim() : typeof item?.token === "string" ? item.token.trim() : "";
+      if (tok.length >= 2) l3Tokens.push(tok);
+    }
+  }
+
+  // Optional reopen_triggers.v1 validation
+  if (typeof handoff.reopen_triggers_path === "string" && handoff.reopen_triggers_path.trim()) {
+    const rtFile = resolveSnap(handoff.reopen_triggers_path, "reopen_triggers_path");
+    if (rtFile) {
+      try {
+        const rt = JSON.parse(readFileSync(rtFile, "utf8").replace(/^\uFEFF/, ""));
+        if (rt?.schema_version !== "reopen_triggers.v1") {
+          errors.push(`HANDOFF_INVALID_REOPEN_TRIGGERS: expected schema_version "reopen_triggers.v1".`);
+        }
+        if (anchorSha && rt?.anchor_sha256 && rt.anchor_sha256 !== anchorSha) {
+          errors.push(`HANDOFF_REOPEN_ANCHOR_MISMATCH: reopen_triggers anchor_sha256 !== handoff anchor_sha256.`);
+        }
+        if (!Array.isArray(rt?.triggers)) {
+          errors.push(`HANDOFF_INVALID_REOPEN_TRIGGERS: triggers must be an array.`);
+        } else {
+          const validLevels = new Set(["L1_task", "L2_module", "L3_foundation"]);
+          for (const t of rt.triggers) {
+            if (!t?.trigger_id || !Array.isArray(t?.source_claim_ids) || !t?.metric || !validLevels.has(t?.blast_radius_level)) {
+              errors.push(`HANDOFF_INVALID_REOPEN_TRIGGER_ROW: trigger "${t?.trigger_id || "?"}" missing required fields or invalid blast_radius_level.`);
+            }
+          }
+        }
+      } catch (err) {
+        errors.push(`HANDOFF_INVALID_REOPEN_TRIGGERS: ${err.message}`);
+      }
+    }
+  }
+
+  // Scan plan prose for anchor_sha256 & stale counter claims (catches #10 gummy 40 vs 43 / 7 vs 8 / 13 vs 15!)
+  if (planText) {
+    const clean = stripHtmlComments(stripFencedCodeBlocks(stripLeadingFrontmatter(String(planText))));
+    if (typeof anchorSha === "string" && PREFIXED_SHA256_RE.test(anchorSha)) {
+      const citedAnchor = clean.match(/anchor_sha256(?:\*\*|__)?\s*[:：=]\s*(?:\*\*|__)?`?(sha256:[0-9a-f]{64})`?/i);
+      if (!citedAnchor) {
+        errors.push(`HANDOFF_MISSING_ANCHOR_SHA: plan compiled from handoff must cite anchor_sha256: ${anchorSha}.`);
+      } else if (citedAnchor[1].toLowerCase() !== anchorSha.toLowerCase()) {
+        errors.push(`ERR_PROSE_METRIC_DRIFT: plan cites anchor_sha256 ${citedAnchor[1]} !== handoff ${anchorSha}.`);
+      }
+    }
+
+    const activeText = stripExclusionAndL3Lines(clean).map((x) => x.line).join("\n");
+    const checkProseCount = (re, expected, label) => {
+      for (const m of activeText.matchAll(re)) {
+        const val = Number(m[1]);
+        if (Number.isFinite(val) && val !== expected) {
+          errors.push(
+            `ERR_PROSE_METRIC_DRIFT: plan prose claims "${m[0].trim()}" (${val}), but snapshot ${label} is ${expected}.`
+          );
+        }
+      }
+    };
+    if (advRows.length > 0) {
+      checkProseCount(/(\d+)\s*(?:条|项)\s*(?:质询|对抗(?:记录|质疑)?)/gi, computedCounters.total_adversarial_logged, "total_adversarial_logged");
+      checkProseCount(/\b(\d+)\s+adversarial\s+(?:challenges?|records?|findings?)\b/gi, computedCounters.total_adversarial_logged, "total_adversarial_logged");
+      if (computedCounters.distinct_workers > 0) {
+        checkProseCount(/(\d+)\s*(?:名|个|位)?\s*(?:独立)?(?:子代理|subagents?|distinct\s+workers?)/gi, computedCounters.distinct_workers, "distinct_workers");
+      }
+      checkProseCount(/(\d+)\s*(?:条|项|个)\s*fatal\b/gi, computedCounters.fatal_count, "fatal_count");
+      checkProseCount(/\b(\d+)\s+fatal\s+(?:findings?|challenges?|issues?)\b/gi, computedCounters.fatal_count, "fatal_count");
+    }
+
+    if (
+      (verdict.status === "epistemic_wall" || verdict.status === "paused_desk_ceiling") &&
+      typeof verdict.credited_csu === "number" &&
+      typeof verdict.banked_rounds_for_mode2 === "number"
+    ) {
+      const hasWallTag = new RegExp(`(?:${verdict.status}|banked|暂存.*Mode[- ]?2|保留.*Mode[- ]?2)`, "i").test(clean);
+      const hasCredited = new RegExp(`(?<!\\d)${verdict.credited_csu}(?!\\d)`).test(clean);
+      const hasBanked = new RegExp(`(?<!\\d)${verdict.banked_rounds_for_mode2}(?!\\d)`).test(clean);
+      if (!hasWallTag || !hasCredited || !hasBanked) {
+        errors.push(
+          `ERR_PROSE_METRIC_DRIFT: ${verdict.status} plan must state honest receipt with credited_csu=${verdict.credited_csu} and banked_rounds_for_mode2=${verdict.banked_rounds_for_mode2}.`
+        );
+      }
+    }
+  }
+
+  // Deduplicate any repeated error lines
+  const uniqErrors = [...new Set(errors)];
+  return {
+    ok: uniqErrors.length === 0,
+    errors: uniqErrors,
+    warnings,
+    l3Tokens: [...new Set(l3Tokens)],
+    counters: computedCounters,
+    verdictStatus: verdict.status,
+  };
 }
 
 /**
@@ -1367,9 +1744,9 @@ export function validatePlanContent(rawText, tier, options = {}) {
     const topMeta = text.split(/\r?\n/).slice(0, 18).join("\n");
     const hasMetaBlock = /(?:Tier\s*&\s*Escalation|Isolation|Canonical\s+SSOT|Tracker\s+Sync|Canvas\s+Sync|更新日期)/i.test(topMeta);
     if (!hasMetaBlock) {
-      warnings.push(
-        `MISSING_GOVERNANCE_METADATA: consider adding the 4-line Governance Metadata header (Tier & Escalation, Observation Date / SSOT, Resolved Gate 2 Decisions, Tracker Sync).`
-      );
+      const msg = `MISSING_GOVERNANCE_METADATA: tier "${resolvedTier}" requires the 4-line Governance Metadata header (Tier & Escalation, Observation Date / SSOT, Resolved Gate 2 Decisions, Tracker Sync).`;
+      if (resolvedTier === "deep") errors.push(msg);
+      else warnings.push(msg);
     }
   }
 
@@ -1404,18 +1781,19 @@ export function validatePlanContent(rawText, tier, options = {}) {
         `MISSING_EVIDENCE_TIERS: missing substantive, distinct ledger entries for [${missing.join(", ")}] (stub values like "待补充/无/-", section headings, stub tables, or single-line stuffing are rejected).`
       );
     }
-    const l1Combined = tierBodies.L1.join("\n");
     if (resolvedTier === "deep" && evidenceTiers.has("L1")) {
-      if (!hasValidCalendarDate(l1Combined)) {
-        errors.push(
-          `DEEP_L1_MISSING_DATE: tier "deep" requires at least one valid YYYY-MM-DD observation/effective date inside L1 evidence entries.`
-        );
-      }
-      if (!L1_PROVENANCE_RE.test(l1Combined)) {
-        errors.push(
-          `DEEP_L1_MISSING_SOURCE: tier "deep" L1 entries must cite an explicit source/probe pointer (URL, official doc/policy ref, repo path, or concrete command/log/metric observation).`
-        );
-      }
+      tierBodies.L1.forEach((entry, idx) => {
+        if (!hasValidCalendarDate(entry)) {
+          errors.push(
+            `DEEP_L1_MISSING_DATE: tier "deep" L1 entry #${idx + 1} missing a valid YYYY-MM-DD observation/effective date.`
+          );
+        }
+        if (!L1_PROVENANCE_RE.test(entry)) {
+          errors.push(
+            `DEEP_L1_MISSING_SOURCE: tier "deep" L1 entry #${idx + 1} must cite a concrete source/probe pointer (URL, [EV-xxx] ID, official doc ref, repo path, or command/log/metric observation).`
+          );
+        }
+      });
     } else if (!hasValidCalendarDate(text)) {
       warnings.push(`MISSING_OBSERVATION_DATE: no valid YYYY-MM-DD observation/policy date found in evidence ledger.`);
     }
@@ -1459,7 +1837,7 @@ export function validatePlanContent(rawText, tier, options = {}) {
     );
   }
 
-  const { validL4Found, l4TableIndices } = findL4VerdictTablesAndSections(text, tables, evidenceTableIndices, sopTableIndices);
+  const { validL4Found, l4HasNumericThresholds, l4TableIndices } = findL4VerdictTablesAndSections(text, tables, evidenceTableIndices, sopTableIndices);
 
   const STOP_INLINE_MARKER = /(?:止损|回滚|熔断|降级|暂停|冻结|先查.{0,12}再定|零主题风险|零线上风险|预览确认再推|\b(?:stop|fallback|rollback|halt|abort|revert)\b)/i;
   const TASK_ID_CELL = /^(?:#?\d+(?:\.\d+)*|[A-Z]{1,4}[-_.]?\d+(?:[-_.]\d+)*|(?:Phase|Step|Task|任务)\s*\d+(?:[-_.]\d+)*)(?:\s*(?:[·\-:]\s*\S.*|\([^)]+\)|（[^）]+）))?$/i;
@@ -1551,6 +1929,17 @@ export function validatePlanContent(rawText, tier, options = {}) {
         }
         if (emptyRequiredCells === 0) validTaskTableCount++;
 
+        const statusColIdx = tbl.headers.findIndex((h) => STATUS_HDR.test(h));
+        const isDistantPhaseTbl = /(?:phase\s*[2-9]|阶段\s*[2-9]|第\s*[2-9]\s*阶段)/i.test(tbl.heading);
+        const isRowSkippedOrDone = (r) => {
+          const stVal = statusColIdx >= 0 ? (r[statusColIdx] || "").replace(/[`*_~]/g, "").trim() : "";
+          const rawId = (r[idColIdx] || "").trim();
+          return (
+            /^(?:skipped|dropped|cancelled|canceled|kept\s+as-is|已跳过|已取消|已废止|跳过)$/i.test(stVal) ||
+            (/^~~.*~~$/.test(rawId) && /skipped|已跳过/i.test(r.join(" ")))
+          );
+        };
+
         const dedicatedStopIndices = stopIndices.filter((idx) => !accIndices.includes(idx));
         if (dedicatedStopIndices.length > 0) {
           const filledStops = tblTaskRows.filter((r) => {
@@ -1563,12 +1952,35 @@ export function validatePlanContent(rawText, tier, options = {}) {
           const rowText = tblTaskRows.map((r) => r.join(" ")).join("\n");
           if (STOP_INLINE_MARKER.test(rowText)) anyStopRule = true;
         }
+
+        // v1.6.0 VP-5: Per-row Stop/Fallback rule on Deep Phase 0-1 (or unphased) task tables
+        if (resolvedTier === "deep" && !isDistantPhaseTbl) {
+          for (const r of tblTaskRows) {
+            if (isRowSkippedOrDone(r)) continue;
+            const hasDedStop =
+              dedicatedStopIndices.length > 0 &&
+              (() => {
+                const v = (r[dedicatedStopIndices[0]] || "").replace(/[`*_~]/g, "").trim();
+                return v.length >= 3 && !STUB_CELL.test(v);
+              })();
+            const hasInlineStop = STOP_INLINE_MARKER.test(r.join(" "));
+            if (!hasDedStop && !hasInlineStop) {
+              errors.push(
+                `MISSING_STOP_RULE: tier "deep" task row "${(r[idColIdx] || "").replace(/[`*_~]/g, "").trim().slice(0, 30)}" requires a concrete Stop/Fallback/Rollback rule.`
+              );
+            }
+          }
+        }
       }
     }
 
+    const rowStatusIdx = tbl.headers.findIndex((h) => STATUS_HDR.test(h));
     for (const r of nonDividerRows) {
+      const stVal = rowStatusIdx >= 0 ? (r[rowStatusIdx] || "").replace(/[`*_~]/g, "").trim() : "";
+      const skippedRow = /^(?:skipped|dropped|cancelled|canceled|已跳过|已取消|已废止|跳过)$/i.test(stVal);
       for (const accIdx of accIndices) {
-        const rawCell = (r[accIdx] || "").replace(/[`*_~]/g, "").trim();
+        const origCell = String(r[accIdx] || "").trim();
+        const rawCell = origCell.replace(/[`*_~]/g, "").trim();
         const cleaned = rawCell.replace(/[。.;；!！]+$/u, "").trim();
         if (
           !cleaned ||
@@ -1578,6 +1990,15 @@ export function validatePlanContent(rawText, tier, options = {}) {
           VAGUE_OUTCOME_PHRASE.test(cleaned)
         ) {
           errors.push(`VAGUE_ACCEPTANCE_CELL: hollow or non-observable acceptance criteria "${rawCell}" in row "${(r[idColIdx] || "").slice(0, 30)}".`);
+        } else if (
+          resolvedTier === "deep" &&
+          !skippedRow &&
+          !/`[^`]{2,}`/.test(origCell) &&
+          !OBSERVABLE_DOD_RE.test(rawCell)
+        ) {
+          errors.push(
+            `VAGUE_ACCEPTANCE_CELL: tier "deep" acceptance criteria "${rawCell}" in row "${(r[idColIdx] || "").slice(0, 30)}" lacks an observable metric, command, artifact, URL, or sign-off check.`
+          );
         }
       }
     }
@@ -1613,6 +2034,10 @@ export function validatePlanContent(rawText, tier, options = {}) {
       errors.push(
         `MISSING_L4_DECISION_RULE: tier "${resolvedTier}" requires a dedicated Section E L4 verification table (>=1 non-stub row) or H2–H4 verification section containing Adopt, Iterate, and Reject/Kill thresholds.`
       );
+    } else if (resolvedTier === "deep" && !l4HasNumericThresholds) {
+      errors.push(
+        `WEAK_L4_DECISION_RULE: tier "deep" Section E Adopt and Reject/Kill thresholds must include numeric/comparator or verifiable-event criteria (e.g., <350ms, >=15%, 0 duplicates).`
+      );
     }
     if (resolvedTier === "deep" && !/(?:对照组|DiD|重复采样|多轮采样|control\s+group|baseline|基线)/i.test(text)) {
       warnings.push(
@@ -1629,13 +2054,45 @@ export function validatePlanContent(rawText, tier, options = {}) {
     warnings,
   };
 
+  // Optional execution_handoff.v1 validation (zero SQLite dependency!)
+  let mergedConfig = config;
+  if (options?.handoffPath) {
+    const ho = validateHandoffBundle(options.handoffPath, withoutBom, options?.workspaceDir || null);
+    errors.push(...ho.errors);
+    warnings.push(...ho.warnings);
+    out.handoffAudit = {
+      ok: ho.ok,
+      verdictStatus: ho.verdictStatus || null,
+      counters: ho.counters,
+      l3Tokens: ho.l3Tokens,
+    };
+    if (ho.l3Tokens.length > 0) {
+      mergedConfig = {
+        ...(config || {}),
+        forbiddenTerms: [
+          ...(Array.isArray(config?.forbiddenTerms) ? config.forbiddenTerms : []),
+          ...ho.l3Tokens,
+        ],
+      };
+      // Check active plan text for handoff L3 tokens even when --workspace is omitted
+      for (const tok of ho.l3Tokens) {
+        const re = buildTokenRegex(tok);
+        if (!re) continue;
+        const hit = findUnnegatedPatternMatch(text, re);
+        if (hit) {
+          errors.push(`L3_SWEEP_RESIDUAL: handoff banned token "${hit.match}" still active in plan line ${hit.lineNumber}.`);
+        }
+      }
+    }
+  }
+
   // Optional workspace audit & L3 residual sweep
   if (options?.workspaceDir) {
     const wsRes = auditWorkspace({
       planPath: options.planPath,
       planText: withoutBom,
       workspaceDir: options.workspaceDir,
-      config,
+      config: mergedConfig,
       l3Entries: tierBodies.L3,
       strictWorkspace: Boolean(options.strictWorkspace),
       sweepL3: Boolean(options.sweepL3),
@@ -1674,13 +2131,19 @@ export function validatePlanContent(rawText, tier, options = {}) {
     }
   }
   if (effectiveTracePath) {
-    const tr = validateTraceLog(effectiveTracePath, resolvedTier);
+    const actualPlanSha256 = createHash("sha256").update(String(rawText || ""), "utf8").digest("hex");
+    const tr = validateTraceLog(effectiveTracePath, resolvedTier, {
+      expectedPlanSha256: options?.planSha256 || null,
+      actualPlanSha256,
+      minRounds: options?.minRounds || null,
+    });
     errors.push(...tr.errors);
     warnings.push(...tr.warnings);
     out.traceAudit = { entries: tr.entries, ok: tr.ok };
   }
 
-  out.ok = errors.length === 0;
+  out.errors = [...new Set(errors)];
+  out.ok = out.errors.length === 0;
   return out;
 }
 
@@ -1709,6 +2172,9 @@ export function parseCliArgs(argv) {
   let sweepExts = [];
   let configPath = null;
   let tracePath = null;
+  let planSha256 = null;
+  let minRounds = null;
+  let handoffPath = null;
   let help = false;
   let endOfOptions = false;
 
@@ -1796,6 +2262,41 @@ export function parseCliArgs(argv) {
       tracePath = takeEqValue(a, "--check-trace=");
       continue;
     }
+    if (!endOfOptions && a === "--plan-sha256") {
+      planSha256 = takeValue("--plan-sha256", i);
+      i++;
+      continue;
+    }
+    if (!endOfOptions && a.startsWith("--plan-sha256=")) {
+      planSha256 = takeEqValue(a, "--plan-sha256=");
+      continue;
+    }
+    if (!endOfOptions && a === "--min-rounds") {
+      const raw = takeValue("--min-rounds", i);
+      i++;
+      if (!/^\d+$/.test(raw) || Number(raw) < 1) throw new Error(`Invalid --min-rounds value "${raw}" (expected positive integer)`);
+      minRounds = Number(raw);
+      continue;
+    }
+    if (!endOfOptions && a.startsWith("--min-rounds=")) {
+      const raw = takeEqValue(a, "--min-rounds=");
+      if (!/^\d+$/.test(raw) || Number(raw) < 1) throw new Error(`Invalid --min-rounds value "${raw}" (expected positive integer)`);
+      minRounds = Number(raw);
+      continue;
+    }
+    if (!endOfOptions && (a === "--handoff" || a === "--from-bundle")) {
+      handoffPath = takeValue(a, i);
+      i++;
+      continue;
+    }
+    if (!endOfOptions && a.startsWith("--handoff=")) {
+      handoffPath = takeEqValue(a, "--handoff=");
+      continue;
+    }
+    if (!endOfOptions && a.startsWith("--from-bundle=")) {
+      handoffPath = takeEqValue(a, "--from-bundle=");
+      continue;
+    }
     if (!endOfOptions && a.startsWith("-")) {
       throw new Error(`Unknown flag: ${a}`);
     }
@@ -1820,6 +2321,9 @@ export function parseCliArgs(argv) {
     sweepExts: sweepExts.length > 0 ? [...new Set(sweepExts)] : null,
     configPath,
     tracePath,
+    planSha256,
+    minRounds,
+    handoffPath,
   };
 }
 
@@ -1833,7 +2337,7 @@ function main() {
   }
   if (parsed.help) {
     console.log(
-      "Usage: node validate_plan.mjs <plan.md> [--tier lite|standard|deep] [--workspace <dir>] [--strict-workspace] [--sweep-l3] [--sweep-ext .md,.txt,.json] [--config <path>] [--check-trace <trace.jsonl>]"
+      "Usage: node validate_plan.mjs <plan.md> [--tier lite|standard|deep] [--workspace <dir>] [--strict-workspace] [--sweep-l3] [--sweep-ext .md,.txt,.json] [--config <path>] [--check-trace <trace.jsonl>] [--plan-sha256 <hex>] [--min-rounds <N>] [--handoff <handoff.json> | --from-bundle <handoff.json>]"
     );
     process.exit(0);
   }
@@ -1902,6 +2406,9 @@ function main() {
     sweepExts: parsed.sweepExts,
     config,
     tracePath: parsed.tracePath ? resolve(parsed.tracePath) : null,
+    planSha256: parsed.planSha256,
+    minRounds: parsed.minRounds,
+    handoffPath: parsed.handoffPath ? resolve(parsed.handoffPath) : null,
   });
   console.log(JSON.stringify(result, null, 2));
   process.exit(result.ok ? 0 : 1);

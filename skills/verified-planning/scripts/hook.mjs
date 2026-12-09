@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Three-runtime auto-trigger hook for verified-planning (v1.5.1):
+ * Three-runtime auto-trigger hook for verified-planning (v1.6.0):
  *  - Google Antigravity (`PreInvocation`)
  *  - OpenAI Codex (`UserPromptSubmit`)
  *  - Claude Code (`UserPromptSubmit`)
@@ -77,23 +77,62 @@ export function loadWorkspaceConfig(dir) {
   }
 }
 
+// Exact line-1 isolated worker sentinel (matches epistemic-contract.v2.json worker_sentinel_regex)
+export const WORKER_SENTINEL_RE = /^\[WORKFLOW-WORKER skill=[a-z0-9_-]+ role=[a-z0-9_-]+ round=\d+ no-hooks\]\r?\n/;
+
 // Slash & Codex $skill command classification
-const SIBLING_SKILLS = "bro|ketchup|ketchup-video|unslop|deslop|tdd|tdd-loop|how|why|teach|teach-course|reframe|ask-matt|code-review|correct|blast-radius|fix-ci|fix-merge-conflicts|make-pr-easy-to-review|show-me-your-work|babysit|compact|schedule|browser|learn|boost|recall|reflect|sharpen|no-comments|thermos|interrogate|architect|arena|swarm|statechart|figure-it-out|grill-me|grill-with-docs|grilling|wayfinder|triage|wizard|handoff|plugin|orchestrate-projects|project-iteration-loop|project-ops-lessons|poteto-mode|product-discovery-loop|research|idea-canvas|to-spec|to-tickets|implement|implement-spec|local-knowledge|visualize|codebase-design|improve-codebase-architecture|diagnosing-bugs|domain-modeling|loop-me";
-const HYPHENATED_SIBLING_SKILLS = "ketchup-video|tdd-loop|teach-course|ask-matt|code-review|blast-radius|fix-ci|fix-merge-conflicts|make-pr-easy-to-review|show-me-your-work|no-comments|figure-it-out|grill-me|grill-with-docs|orchestrate-projects|project-iteration-loop|project-ops-lessons|poteto-mode|product-discovery-loop|idea-canvas|to-spec|to-tickets|implement-spec|local-knowledge|codebase-design|improve-codebase-architecture|diagnosing-bugs|domain-modeling|loop-me";
+const SIBLING_SKILLS = "bro|ketchup|ketchup-video|unslop|deslop|tdd|tdd-loop|how|why|teach|teach-course|reframe|ask-matt|code-review|correct|blast-radius|fix-ci|fix-merge-conflicts|make-pr-easy-to-review|show-me-your-work|babysit|compact|schedule|browser|learn|boost|recall|reflect|sharpen|no-comments|thermos|interrogate|architect|arena|swarm|statechart|figure-it-out|grill-me|grill-with-docs|grilling|wayfinder|triage|wizard|handoff|plugin|orchestrate-projects|project-iteration-loop|project-ops-lessons|poteto-mode|product-discovery-loop|research|idea-canvas|to-spec|to-tickets|implement|implement-spec|local-knowledge|visualize|codebase-design|improve-codebase-architecture|diagnosing-bugs|domain-modeling|loop-me|meta-dtc-selector|iterative-market-research|seo-technical-audit|seo-query-cluster-architect|seo-content-page-builder|seo-offsite-authority|seo-causal-measurement|ai-short-video-production|visual-benchmark-design|chan-daily-pens|daily-fibonacci-grid|xfit-training-coach";
+const HYPHENATED_SIBLING_SKILLS = "ketchup-video|tdd-loop|teach-course|ask-matt|code-review|blast-radius|fix-ci|fix-merge-conflicts|make-pr-easy-to-review|show-me-your-work|no-comments|figure-it-out|grill-me|grill-with-docs|orchestrate-projects|project-iteration-loop|project-ops-lessons|poteto-mode|product-discovery-loop|idea-canvas|to-spec|to-tickets|implement-spec|local-knowledge|codebase-design|improve-codebase-architecture|diagnosing-bugs|domain-modeling|loop-me|meta-dtc-selector|iterative-market-research|seo-technical-audit|seo-query-cluster-architect|seo-content-page-builder|seo-offsite-authority|seo-causal-measurement|ai-short-video-production|visual-benchmark-design|chan-daily-pens|daily-fibonacci-grid|xfit-training-coach";
 const NON_PLANNING_SLASH = new RegExp(`^` + "`?" + `[/$](?:${SIBLING_SKILLS})` + "`?" + `(?![a-zA-Z0-9_\\/-])`, "i");
 const MID_PROMPT_SIBLING_DOLLAR = new RegExp(`(?<![a-zA-Z0-9_])\\$(?:${SIBLING_SKILLS})(?![a-zA-Z0-9_\\/-])`, "i");
 const MID_PROMPT_SIBLING_SLASH_VERB = new RegExp(`(?:请?用|使用|调用|走|\\b(?:use|run|invoke|call)\\b)\\s*` + "`?" + `[/$](?:${SIBLING_SKILLS})` + "`?" + `(?![a-zA-Z0-9_\\/-])`, "i");
 const MID_PROMPT_SIBLING_HYPHEN = new RegExp(`(?:^|[\\s，,。；;（(\`])\\/(?:${HYPHENATED_SIBLING_SKILLS})(?![a-zA-Z0-9_\\/-])`, "i");
+const BARE_DISCOVERY_SKILL_CALL = /(?:^`?product-discovery-loop`?(?![a-zA-Z0-9_/-])|(?:请?用|使用|调用|走|跑|\b(?:use|run|invoke|call)\b)\s*`?product-discovery-loop`?(?![a-zA-Z0-9_/-]))/i;
 const NEUTRAL_SLASH_PREFIX = /^\/(?:goal|plan|teamwork)\b\s*/i;
 const FIGURE_IT_OUT_PHRASE = /^(?:please\s+)?figure\s+it\s+out\b/i;
 
+function matchesExtraSiblingSkill(prompt, config) {
+  const list = Array.isArray(config?.extraSiblingSkills) ? config.extraSiblingSkills : [];
+  const cleaned = list
+    .filter((x) => typeof x === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_-]{1,63}$/.test(x.trim()))
+    .map((x) => escapeRegex(x.trim()));
+  if (cleaned.length === 0) return false;
+  const alt = cleaned.join("|");
+  const lead = new RegExp(`^` + "`?" + `[/$](?:${alt})` + "`?" + `(?![a-zA-Z0-9_\\/-])`, "i");
+  const midDollar = new RegExp(`(?<![a-zA-Z0-9_])\\$(?:${alt})(?![a-zA-Z0-9_\\/-])`, "i");
+  const midVerb = new RegExp(`(?:请?用|使用|调用|走|\\b(?:use|run|invoke|call)\\b)\\s*` + "`?" + `(?:[/$])?(?:${alt})` + "`?" + `(?![a-zA-Z0-9_\\/-])`, "i");
+  const midSlash = new RegExp(`(?:^|[\\s，,。；;（(\`])\\/(?:${alt})(?![a-zA-Z0-9_\\/-])`, "i");
+  return lead.test(prompt) || midDollar.test(prompt) || midVerb.test(prompt) || midSlash.test(prompt);
+}
+
+function hasMidBodyExplicitNegation(fullText) {
+  const lower = fullText.toLowerCase();
+  for (const needle of ["verified-planning", "这个 skill", "这个skill"]) {
+    let idx = lower.indexOf(needle);
+    while (idx >= 0) {
+      const win = fullText.slice(Math.max(0, idx - 64), Math.min(fullText.length, idx + needle.length + 48));
+      if (EXPLICIT_NEGATION_PRE.test(win) || EXPLICIT_NEGATION_POST.test(win)) {
+        return true;
+      }
+      idx = lower.indexOf(needle, idx + needle.length);
+    }
+  }
+  return false;
+}
+
 export function normalizePrompt(rawPrompt) {
-  let s = String(rawPrompt || "")
+  const bomFree = String(rawPrompt || "").replace(/^\uFEFF/, "");
+  if (WORKER_SENTINEL_RE.test(bomFree)) {
+    return { text: "", suppressedSlash: false, workerSentinel: true, middleOptOut: false };
+  }
+  let s = bomFree
     .replace(/[\u200B-\u200D\u2060\uFEFF]/g, "")
     .trim();
-  if (!s) return { text: "", suppressedSlash: false };
+  if (!s) return { text: "", suppressedSlash: false, workerSentinel: false, middleOptOut: false };
 
+  let middleOptOut = false;
   if (s.length > 16000) {
+    middleOptOut = hasMidBodyExplicitNegation(s);
     s = s.slice(0, 10000) + "\n\n" + s.slice(-4000);
   }
 
@@ -119,12 +158,12 @@ export function normalizePrompt(rawPrompt) {
   s = s.replace(/(?:^|\s)@[\w./-]+(?:\.[a-z0-9]+)\b/gi, " ").trim();
 
   if (NON_PLANNING_SLASH.test(s) || FIGURE_IT_OUT_PHRASE.test(s)) {
-    return { text: s, suppressedSlash: true };
+    return { text: s, suppressedSlash: true, workerSentinel: false, middleOptOut };
   }
 
   s = s.replace(NEUTRAL_SLASH_PREFIX, "").trim();
 
-  return { text: s, suppressedSlash: false };
+  return { text: s, suppressedSlash: false, workerSentinel: false, middleOptOut };
 }
 
 // 1. Explicit invocation, explicit opt-out, and plugin self-maintenance guards
@@ -136,7 +175,7 @@ const META_SKILL_DISCUSSION_NEG = /(?:这个\s*skill|把.*做成\s*skill|升级.
 
 // 2. Hard negative exclusions (non-planning tasks that must NOT be hijacked)
 const PURE_DISCOVERY_NEG = /(?:0\s*(?:->|→|到)\s*1|\b(?:0\s+to\s+1|zero\s+to\s+one)\b|新产品.{0,12}(?:验证|发现|调研)|验证.{0,10}新想法|有没有人买单|需求验证|市场\s*cdd|商业尽调|最小\s*poc|\bpmf\b|用户访谈|客户发现|\b(?:product\s+discovery|customer\s+discovery|validate\s+a\s+new\s+(?:product|idea)|market\s+cdd|minimal\s+poc|product-discovery-loop)\b)/i;
-const POST_DISCOVERY_PLAN_OVERRIDE = /(?:执行清单|任务清单|(?<![a-zA-Z])sop(?![a-zA-Z])|落地方案|发布路线图|上线计划|上线路线图)/i;
+const POST_DISCOVERY_PLAN_OVERRIDE = /(?:(?:已完成|结束|做完).{0,6}(?:调研|验证|发现)|基于.{0,8}(?:调研|验证)(?:结论|结果)|(?:调研|验证)(?:完|通过)后|上市(?:验证|发布|推广).{0,10}(?:发布路线图|上线计划|上线路线图)|\b(?:after|post)[- ]discovery\b)/i;
 
 const TRIVIAL_PLAN_OP_NEG = /(?:错别字|拼写错误|润色.{0,10}措辞|\b(?:fix|update)\s+(?:the\s+)?(?:typo|typos|spelling|formatting)\b|读一下.{0,16}(?:路线图|清单|计划|方案|框架|sop)|看一下.{0,16}(?:清单|计划|路线图).{0,12}(?:几项|没做|还有|进度)|(?:还有几项|哪些)没做|什么时候出的|第\s*\d+\s*(?:点|条|列).{0,12}(?:写了什么|对吗|是什么)|\bhow\s+many\s+(?:tasks|items)\b|发到.{0,10}群|删掉过期的.{0,14}(?:清单|计划|文档)|转成\s*(?:jira|linear|github)?\s*ticket|\bconvert\s+.*\bto\s+tickets?\b)/i;
 const ONGOING_EXEC_NEG = /(?:(?:照着|按照?|根据).{0,18}(?:任务清单|执行清单|总?框架|路线图|执行计划|(?<![a-zA-Z])sop(?![a-zA-Z])).{0,12}(?:把|做|执行|推进|完成)|\bfollow\s+(?:the\s+)?(?:task\s+list|plan|sop|roadmap)\b)/i;
@@ -176,7 +215,7 @@ const FORCED_LITE_DRAFT_CN = /(?<!(?:不|别|不要|不用|别用|无需|切勿|
 const FORCED_LITE_DRAFT_EN = /(?<!\b(?:don'?t|do\s+not|never|not|no|avoid|skip)\s+)(?:\b(?:quick|rough)\s+lite\s+(?:draft|outline|plan|checklist)\b|\bin\s+lite\s+mode\b.{0,45}\b(?:draft|outline|plan|checklist)\b)/i;
 
 // 6. Clause-level Tier hints (strictly aligned with SKILL.md Section 2)
-const DEEP_RISK_NON_KEYWORD = /(?:总框架|完整框架|专家级|深度核验|多轮对抗|唯一真源|\bssot\b|受限行业|受限品|合规|封号|违禁|限流|广告审核|私信引流|补剂|保健品|膳食营养|功效宣称|\bfda\b|专利|政策|大迁移|生产迁移|线上迁移|数据库迁移|生产环境|法律|隐私|金融|财务|支付|资金|算法|长期路线图|多月|\bmaster\s+framework\b|\bend-to-end\s+sop\b|\bmigration\s+plan\b|\bprod(?:uction)?\s+migration\b|\bcompliance\b|\bpolicy\b|\bban\b|\bregulated\b|\bsupplements?\b|\bhealth\s+claims?\b|\bmedical\s+claims?\b|\brestricted\s+category\b|\blegal\b|\bprivacy\b|\bgdpr\b|\bhipaa\b|\bpci\b|\bpatent\b|\bfinanc(?:e|ial)\b|\bpayment\b|\balgorithm\b)/i;
+const DEEP_RISK_NON_KEYWORD = /(?:总框架|完整框架|专家级|深度核验|多轮对抗|对抗\s*\d+\s*轮|\d+\s*轮(?:深度|合理)?对抗|100\s*轮|百轮|唯一真源|\bssot\b|受限行业|受限品|合规|封号|违禁|限流|广告审核|私信引流|补剂|保健品|膳食营养|功效宣称|\bfda\b|专利|政策|大迁移|生产迁移|线上迁移|数据库迁移|生产环境|法律|隐私|金融|财务|支付|资金|算法|长期路线图|多月|\b\d+[- ]rounds?\b|\bmaster\s+framework\b|\bend-to-end\s+sop\b|\bmigration\s+plan\b|\bprod(?:uction)?\s+migration\b|\bcompliance\b|\bpolicy\b|\bban\b|\bregulated\b|\bsupplements?\b|\bhealth\s+claims?\b|\bmedical\s+claims?\b|\brestricted\s+category\b|\blegal\b|\bprivacy\b|\bgdpr\b|\bhipaa\b|\bpci\b|\bpatent\b|\bfinanc(?:e|ial)\b|\bpayment\b|\balgorithm\b)/i;
 const EXPLICIT_DEEP_CLAUSE = /(?:(?:走|按|用|升至)\s*deep(?![a-zA-Z0-9_-])|\bdeep\s+(?:tier|mode|plan|framework|payment|compliance|migration)\b)/i;
 const DEEP_NEGATED_CLAUSE = /(?:(?:不要|别|不用|别用|无需|不必|不|禁止|不能|切勿)\s*(?:给我\s*)?(?:走|按|用)?\s*deep(?![a-zA-Z0-9_-])|\b(?:don'?t|do\s+not|never|no|not|avoid|skip)\s+(?:(?:want|use|run|give\s+me|go\s+with)\s+)?(?:a\s+)?deep(?![a-zA-Z0-9_-]))/i;
 
@@ -281,7 +320,9 @@ function pickMode1TierHint(s, config = null) {
 }
 
 export function classifyPrompt(rawPrompt, config = null) {
-  const { text: prompt, suppressedSlash } = normalizePrompt(rawPrompt);
+  const { text: prompt, suppressedSlash, workerSentinel, middleOptOut } = normalizePrompt(rawPrompt);
+  if (workerSentinel) return { matched: false, reason: "worker_sentinel" };
+  if (middleOptOut) return { matched: false, reason: "explicit_negation" };
   if (suppressedSlash) return { matched: false, reason: "other_slash_command" };
   if (!prompt || prompt.length < 4) return { matched: false, reason: "empty" };
 
@@ -297,7 +338,11 @@ export function classifyPrompt(rawPrompt, config = null) {
   }
   if (
     !EXPLICIT_TRIGGER.test(prompt) &&
-    (MID_PROMPT_SIBLING_DOLLAR.test(prompt) || MID_PROMPT_SIBLING_SLASH_VERB.test(prompt) || MID_PROMPT_SIBLING_HYPHEN.test(prompt))
+    (MID_PROMPT_SIBLING_DOLLAR.test(prompt) ||
+      MID_PROMPT_SIBLING_SLASH_VERB.test(prompt) ||
+      MID_PROMPT_SIBLING_HYPHEN.test(prompt) ||
+      BARE_DISCOVERY_SKILL_CALL.test(prompt) ||
+      matchesExtraSiblingSkill(prompt, config))
   ) {
     return { matched: false, reason: "other_slash_command" };
   }
@@ -537,6 +582,8 @@ async function main() {
 
   const prompt = isAgy ? payload.lastUserInput : payload.prompt;
   if (typeof prompt !== "string" || !prompt.trim()) emit({});
+  // <1ms fast-path for isolated workflow/subagent worker spawns (skips config walk, regexes & dedup lock I/O)
+  if (WORKER_SENTINEL_RE.test(prompt.replace(/^\uFEFF/, ""))) emit({});
 
   const workspaceDir =
     payload.cwd ||

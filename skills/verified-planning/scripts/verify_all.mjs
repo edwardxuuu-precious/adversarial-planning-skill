@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 /**
- * Unified self-verification runner for the verified-planning plugin & standalone skill installs (v1.5.1).
+ * Unified self-verification runner for the verified-planning plugin & standalone skill installs (v1.6.0).
  */
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,9 +26,10 @@ function runNodeScript(scriptPath) {
   console.log(`PASS: ${basename(scriptPath)} -> ${res.stdout.trim()}`);
 }
 
-// 1, 2 & 3. Run functional test suites & behavioral eval checks
+// 1, 2, 3 & 3b. Run functional test suites, compiler suite & behavioral eval checks
 runNodeScript(join(__dirname, "test_hook.mjs"));
 runNodeScript(join(__dirname, "test_validator.mjs"));
+runNodeScript(join(__dirname, "test_compiler.mjs"));
 const evalRunner = HAS_PLUGIN_MANIFEST ? join(PLUGIN_DIR, "evals", "check_evals.mjs") : null;
 if (evalRunner && existsSync(evalRunner)) {
   runNodeScript(evalRunner);
@@ -48,6 +50,26 @@ if (HAS_PLUGIN_MANIFEST) {
   assert.equal(pluginJson.name, "verified-planning");
   assert.ok(hooksJson["verified-planning-router"]?.PreInvocation?.length === 1, "hooks.json must register PreInvocation handler");
   assert.equal(pluginJson.version, detectedVersion, `Version drift: plugin.json=${pluginJson.version} vs SKILL.md=${detectedVersion}`);
+
+  // VP-1: Check README.md & README.zh-CN.md version badge parity
+  for (const readmeName of ["README.md", "README.zh-CN.md"]) {
+    const rp = join(PLUGIN_DIR, readmeName);
+    if (existsSync(rp)) {
+      const rm = readFileSync(rp, "utf8").match(/badge\/version-([0-9]+\.[0-9]+\.[0-9]+)-blue/);
+      assert.ok(rm, `${readmeName} must declare a version badge`);
+      assert.equal(rm[1], detectedVersion, `Version drift: ${readmeName} badge=${rm[1]} vs SKILL.md=${detectedVersion}`);
+    }
+  }
+
+  // Vendored epistemic-contract.v2.json SHA-256 parity (skips sibling research-core gracefully on GitHub CI)
+  const vendoredContract = join(SKILL_DIR, "assets", "epistemic-contract.v2.json");
+  assert.ok(existsSync(vendoredContract), "Missing vendored assets/epistemic-contract.v2.json");
+  const vendoredSha = createHash("sha256").update(readFileSync(vendoredContract)).digest("hex");
+  const siblingContract = resolve(PLUGIN_DIR, "..", "research-core", "skills", "research", "assets", "epistemic-contract.v2.json");
+  if (existsSync(siblingContract)) {
+    const siblingSha = createHash("sha256").update(readFileSync(siblingContract)).digest("hex");
+    assert.equal(vendoredSha, siblingSha, `Contract drift: vendored=${vendoredSha} vs research-core=${siblingSha}`);
+  }
 
   const smokeCmd = hooksJson["verified-planning-router"].PreInvocation[0].command;
   const smokeOut = spawnSync("sh", ["-c", smokeCmd], {
@@ -122,7 +144,7 @@ for (const file of mdFiles) {
 }
 
 // 7. Portability check: ALL runtime & test scripts must NOT hardcode /Users/<name>/ paths
-for (const scriptFile of ["hook.mjs", "validate_plan.mjs", "test_hook.mjs", "test_validator.mjs"]) {
+for (const scriptFile of ["hook.mjs", "validate_plan.mjs", "compile_handoff.mjs", "test_hook.mjs", "test_validator.mjs", "test_compiler.mjs"]) {
   const body = readFileSync(join(__dirname, scriptFile), "utf8");
   assert.ok(!/\/Users\/[a-zA-Z0-9._-]+\//.test(body), `Hardcoded /Users/... path detected in ${scriptFile}`);
 }
@@ -152,7 +174,7 @@ assert.deepEqual(brokenLinks, [], `Broken verified-planning symlinks found: ${JS
 // 9. Symmetric Codex & Claude Code hook schema validation + live smoke execution when registered
 function validateRuntimeHookConfig(runtimeLabel, skillDirPath, configPath) {
   if (!existsSync(skillDirPath) || !existsSync(configPath)) return;
-  const raw = readFileSync(configPath, "utf8").trim();
+  const raw = readFileSync(configPath, "utf8").replace(/^\uFEFF/, "").trim();
   if (!raw) return; // Empty config file is valid (e.g. fresh --no-hooks setup)
   const parsed = JSON.parse(raw);
   assert.ok(parsed && typeof parsed === "object" && !Array.isArray(parsed), `${configPath} must be a JSON object`);

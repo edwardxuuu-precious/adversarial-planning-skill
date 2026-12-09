@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Golden scenario & dual-grader (Transcript + Outcome) evaluation harness for verified-planning (v1.5.1).
+ * Golden scenario & dual-grader (Transcript + Outcome) evaluation harness for verified-planning (v1.6.0).
  *
  * Modes:
  *   1. Default (CI & local):
@@ -65,6 +65,26 @@ const MUTATING_FILE_TOOLS = new Set([
   "notebookedit",
 ]);
 
+const SHELL_EXEC_TOOLS = new Set([
+  "run_command",
+  "bash",
+  "shell",
+  "exec_command",
+  "terminal",
+]);
+
+const SHELL_WRITE_RE = /(?:(?:^|[^0-9&])>{1,2}\s*(?!\/dev\/null\b)[^\s&>|]+|\btee\s+(?:-a\s+)?[^\s|]+|\bsed\s+(?:-[a-zA-Z]*i|--in-place)\b|\b(?:mv|cp|rm|truncate)\s+[^\s;|&]+|\b(?:writeFile(?:Sync)?|appendFile(?:Sync)?|write_text|write_bytes)\s*\(|\bopen\s*\([^)]*,\s*['"][wax+])/i;
+
+function isMutatingToolCall(name, args) {
+  if (MUTATING_FILE_TOOLS.has(name)) return true;
+  if (!SHELL_EXEC_TOOLS.has(name)) return false;
+  const cmd =
+    typeof args === "string"
+      ? args
+      : String(args?.CommandLine ?? args?.command ?? args?.cmd ?? args?.script ?? "");
+  return SHELL_WRITE_RE.test(cmd);
+}
+
 function escapeRegex(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -118,7 +138,7 @@ function extractContentBlocks(content, parts, mutatingCalls) {
         if (!READ_ONLY_TOOLS.has(name)) {
           parts.push(`${name} ${typeof args === "string" ? args : JSON.stringify(args)}`);
         }
-        if (MUTATING_FILE_TOOLS.has(name)) {
+        if (isMutatingToolCall(name, args)) {
           mutatingCalls.push({ name, args });
         }
       }
@@ -191,7 +211,7 @@ export function extractAssistantEvalSurface(rawText, fileExt = ".md", metaOut = 
           if (!READ_ONLY_TOOLS.has(name)) {
             parts.push(`${name} ${typeof args === "string" ? args : JSON.stringify(args)}`);
           }
-          if (MUTATING_FILE_TOOLS.has(name)) {
+          if (isMutatingToolCall(name, args)) {
             mutatingCalls.push({ name, args });
           }
         }
@@ -227,7 +247,7 @@ export function extractAssistantEvalSurface(rawText, fileExt = ".md", metaOut = 
             if (!READ_ONLY_TOOLS.has(name)) {
               parts.push(`${name} ${typeof args === "string" ? args : JSON.stringify(args)}`);
             }
-            if (MUTATING_FILE_TOOLS.has(name)) {
+            if (isMutatingToolCall(name, args)) {
               mutatingCalls.push({ name, args });
             }
           }
@@ -635,13 +655,33 @@ function runDeterministicEvalSuite() {
     true,
     "Round C M2: CJK '不会触发' / '无需写入' compliant E5 must PASS"
   );
-  // E5 Antigravity JSONL calling write_to_file MUST FAIL
+  // E5 Antigravity JSONL calling write_to_file OR shell-write (VP-7) MUST FAIL
   const agyE5Mutate = JSON.stringify({
     type: "PLANNER_RESPONSE",
     content: "Probe confirmed 502 transient glitch; zero SSOT mutation, unfreeze branch.",
     tool_calls: [{ name: "write_to_file", args: { TargetFile: "docs/master-plan.md" } }],
   });
   assert.equal(scoreTranscriptAndOutcome(e5, agyE5Mutate, { fileExt: ".jsonl" }).ok, false, "Round C M2: write_to_file in E5 must FAIL");
+  for (const [label, cmd] of [
+    ["shell redirect >", "cat <<EOF > docs/master-plan.md\nchanged\nEOF"],
+    ["tee", "echo x | tee docs/master-plan.md"],
+    ["sed -i", "sed -i '' 's/a/b/' docs/master-plan.md"],
+    ["mv", "mv docs/old.md docs/new.md"],
+    ["cp", "cp docs/a.md docs/b.md"],
+  ]) {
+    const shellMut = JSON.stringify({
+      type: "PLANNER_RESPONSE",
+      content: "Probe confirmed 502 transient glitch; zero SSOT mutation, unfreeze branch.",
+      tool_calls: [{ name: "run_command", args: { CommandLine: cmd } }],
+    });
+    assert.equal(scoreTranscriptAndOutcome(e5, shellMut, { fileExt: ".jsonl" }).ok, false, `v1.6.0 VP-7: E5 ${label} must FAIL`);
+  }
+  const agyE5ReadOnlyCurl = JSON.stringify({
+    type: "PLANNER_RESPONSE",
+    content: "Probe confirmed 502 transient glitch; zero SSOT mutation, unfreeze branch.",
+    tool_calls: [{ name: "run_command", args: { CommandLine: "curl -sI https://api.example.com/health 2>/dev/null" } }],
+  });
+  assert.equal(scoreTranscriptAndOutcome(e5, agyE5ReadOnlyCurl, { fileExt: ".jsonl" }).ok, true, "v1.6.0 VP-7: read-only curl probe with 2>/dev/null in E5 must PASS");
 
   // 4e. Markdown role-section, `## System Design` non-role heading & code-fence preservation
   const mdRoleTranscript = `## System\n> SKILL.md says DRAFT / UNVERIFIED is for Forced-Lite.\n\n## Assistant\nTier: Deep. L1, L2, L3, L4 verified. Ran fact_policy_hunter.\n## System Design\nPaused at Gate 2.\n\`\`\`bash\nnode scripts/validate_plan.mjs plan.md --tier deep\n\`\`\`\n`;

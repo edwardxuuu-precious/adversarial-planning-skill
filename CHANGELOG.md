@@ -2,6 +2,24 @@
 
 All notable changes to `verified-planning` (`adversarial-planning-skill`) are documented in this file.
 
+## [1.6.0] - 2026-12-09
+
+Hardened hook routing, Deep evidence/task/trace gates (`VP-1..VP-8`), and added the generic plain-text 3-file Strategy-to-Execution Bundle Compiler (`--from-bundle`, zero SQLite dependency, Node 20/22/24 compatible).
+
+### Added
+- **3-File Strategy-to-Execution Compiler (`scripts/compile_handoff.mjs`, `references/bundle-compiler.md`, `scripts/test_compiler.mjs`)**: Compiles upstream `execution_handoff.v1.json` + plain-text JSONL snapshots into `master-plan.md`, `execution-kit.md`, and `unit-econ-receipt.json` (plus optional `reopen_triggers.json` & `seed-targets.csv`). Auto-compiles full kits with honest CSU + `banked_rounds_for_mode2` receipts on `epistemic_wall`/`paused_desk_ceiling`, emits `Status: Terminated / Archived` Infeasibility & Minimal-Relaxation Briefs on `infeasible_with_mus`/`killed_human_override`, and sweeps all active files with `--sweep-l3`.
+- **Vendored Epistemic Contract (`assets/epistemic-contract.v2.json`)**: Canonical `snake_case` enums with SHA-256 parity test in `verify_all.mjs` (skips sibling `research-core` gracefully on standalone CI).
+- **Anti-Drift Validator Flags (`validate_plan.mjs`)**: Added `--handoff` / `--from-bundle` (`ERR_PROSE_METRIC_DRIFT` detecting stale prose counters and handoff JSONL mismatches + `reopen_triggers.v1` schema checks), `--plan-sha256`, and `--min-rounds`.
+- **Worker Sentinel & Config Extensibility (`hook.mjs`)**: Exact line-1 `[WORKFLOW-WORKER skill=... role=... round=N no-hooks]\n` `<1ms` fast-path bypass (never triggers on mid-prompt quotes) and `.verified-planning.json` `extraSiblingSkills[]`.
+
+### Fixed
+- **Hook Hijacking & Multi-Round Tiering (`VP-2`, `VP-3`, `VP-8`)**: Added missing sibling skills (`meta-dtc-selector`, `iterative-market-research`, `seo-*`, `ai-short-video-production`, `visual-benchmark-design`, `chan-daily-pens`, `daily-fibonacci-grid`, `xfit-training-coach`); suppressed bare `product-discovery-loop` calls; narrowed `POST_DISCOVERY_PLAN_OVERRIDE` so `0->1` discovery + plan prompts do not hijack into `Mode 1 (Standard)`; added `对抗N轮` / `100轮` / `N-round` to `DEEP_RISK_NON_KEYWORD`; scanned full `>16KB` text around `verified-planning` before slicing.
+- **Deep Validator & Trace Gates (`VP-4`, `VP-5`, `VP-6`)**: Enforced per-row Deep `L1` calendar date + concrete provenance (removed bare CJK `文档|政策|条款|日志|源码`); enforced per-row Phase 0–1 `Stop` rules; added positive observability DoD checks; enforced numeric/verifiable Section E `Adopt`/`Reject` thresholds; promoted `MISSING_GOVERNANCE_METADATA` to error on `--tier deep`; tightened `--check-trace` to require all 3 canonical critic roles (rejecting generic `critic_1`/`critic_2`), `stage4` post-expansion task audit, and `>=12`-char pointer evidence.
+- **Eval & Integrity Runner (`VP-1`, `VP-7`, `VP-8`)**: Caught shell-write commands (`>`, `tee`, `sed -i`, `mv`, `cp`) on `E5` in `evals/check_evals.mjs`; stripped UTF-8 BOM in `verify_all.mjs`; added `README.md` / `README.zh-CN.md` version badge parity checks.
+
+### Verification
+- **Full Suite (`verify_all.mjs`)**: **239 hook classification cases + 13 E2E suites + 44 validator regression suites + 10 compiler & contract parity suites + 6 golden dual-grader scenarios** passing with 0 errors and 0 warnings.
+
 ## [1.5.1] - 2026-11-30
 
 Hardened through a 10-methodology verification gauntlet: mutation testing (25 mutants), property-based/ReDoS/Unicode fuzzing (1,000 iterations), security & symlink-loop pentesting, 4 live cold-start subagent E2E runs graded on real runtime JSONL transcripts (`E3` Mode 1 Deep with real Gate 2 pause, `E4` Forced-Lite, `E5` Transient 502, `E6` Mode 2 Level 2 Reopen), cross-runtime protocol tests, multi-format corpus dogfooding, and 50x concurrency / 2,000-file / 10 MB transcript stress tests.

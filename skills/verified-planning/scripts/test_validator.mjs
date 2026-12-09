@@ -49,6 +49,11 @@ function makeValidPlan({
 } = {}) {
   return `# Checkout Platform Refactor Master Framework (v1)
 
+> **Tier & Escalation**: Deep | **Isolation**: subagent (3 roles)
+> **Observation Date**: 2026-11-30 | **Canonical SSOT**: \`docs/master-plan.md\` (supersedes: none)
+> **Resolved Gate 2 Decisions**: Use async tax pre-warm queue with control-group canary.
+> **Tracker Sync**: not_bound
+
 ## 1. Evidence Ledger
 | Level | Findings & Scope |
 | :--- | :--- |
@@ -466,13 +471,13 @@ const multiPhaseDeepDoc = makeValidPlan({
 | 排序 / 编号 | 具体任务 | 具体目标 | 分工 | 硬核验标准（DoD） |
 | :--- | :--- | :--- | :--- | :--- |
 | **#1 · P0-1** | Remove 20 noindex URLs from sitemap | Clean index conflict | **Agent** | Recrawl sitemap_articles.xml shows 0 conflicts (零主题风险) |
-| **#2 · P0-2** | Fix return policy wording | Carrier policy compliance | **Agent** | Policy lint exits 0 with 0 violations |
+| **#2 · P0-2** | Fix return policy wording | Carrier policy compliance | **Agent** | Policy lint exits 0 with 0 violations (暂停 if template breaks) |
 
 ### Phase 1：Owner P0 Assets
 | 排序 / 编号 | 具体任务 | 具体目标 | 分工 | 硬核验标准（DoD） |
 | :--- | :--- | :--- | :--- | :--- |
-| **#3 · P1-1** | Create 4 B2B entity profiles | Brand SERP defense | **Owner** | All 4 URLs return HTTP 200 and sameAs synced |
-| **#4 · P1-2** | Shoot 4 product photos | First-hand evidence | **Owner** | 4 WebP images embedded with ImageObject |
+| **#3 · P1-1** | Create 4 B2B entity profiles | Brand SERP defense | **Owner** | All 4 URLs return HTTP 200 and sameAs synced (止损 if verification rejected) |
+| **#4 · P1-2** | Shoot 4 product photos | First-hand evidence | **Owner** | 4 WebP images embedded with ImageObject (零线上风险) |
 
 ### Phase 2：Day-14 首次四层因果复测 + 内容加速
 | 排序 / 编号 | 具体任务 | 具体目标 | 分工 | 硬核验标准（DoD） |
@@ -710,15 +715,17 @@ try {
   const cliWsPass = runCli(["--tier", "deep", "--workspace", wsDir, "--strict-workspace", "--sweep-l3", wsPlanPath]);
   assert.equal(cliWsPass.status, 0, `v1.4.0 cleaned workspace must PASS, got: ${cliWsPass.stdout}`);
 
-  // 30. v1.4.0 + v1.5.0 --check-trace audit trail verification & anti-bypass regressions
+  // 30. v1.4.0 + v1.6.0 --check-trace audit trail verification & anti-bypass regressions (3 canonical roles + stage4 audit)
   const goodTrace = join(wsDir, "trace-good.jsonl");
   writeFileSync(
     goodTrace,
     [
-      JSON.stringify({ ts: "2026-11-30T10:00:00Z", stage: "stage1", actor: "coordinator", action: "negative_search", verdict: "confirmed_l1", evidence: "https://docs.example.com/webhooks" }),
-      JSON.stringify({ ts: "2026-11-30T10:05:00Z", stage: "stage3", actor: "fact_policy_hunter", action: "challenge_F1", verdict: "flagged_fatal", evidence: "https://docs.example.com/deprecations" }),
-      JSON.stringify({ ts: "2026-11-30T10:06:00Z", stage: "stage3", actor: "reality_feasibility_breaker", action: "challenge_R1", verdict: "flagged_major", evidence: "src/handler.ts:42" }),
-      JSON.stringify({ ts: "2026-11-30T10:10:00Z", stage: "gate2", actor: "human", action: "approve_skeleton", verdict: "approved", evidence: "Gate 2 option (a)" }),
+      JSON.stringify({ ts: "2026-11-30T10:00:00Z", stage: "stage1", actor: "coordinator", action: "negative_search", verdict: "confirmed_l1", evidence: "https://docs.example.com/webhooks (30s timeout)" }),
+      JSON.stringify({ ts: "2026-11-30T10:05:00Z", stage: "stage3", round: 1, actor: "fact_policy_hunter", action: "challenge_F1", verdict: "flagged_fatal", evidence: "https://docs.example.com/deprecations v2026" }),
+      JSON.stringify({ ts: "2026-11-30T10:06:00Z", stage: "stage3", round: 1, actor: "reality_feasibility_breaker", action: "challenge_R1", verdict: "flagged_major", evidence: "src/handler.ts:42 in-memory state drops on restart" }),
+      JSON.stringify({ ts: "2026-11-30T10:07:00Z", stage: "stage3", round: 2, actor: "strategy_skeptic", action: "challenge_S1", verdict: "flagged_major", evidence: "PostgreSQL transactional outbox cuts broker ops 50%" }),
+      JSON.stringify({ ts: "2026-11-30T10:10:00Z", stage: "gate2", actor: "human", action: "approve_skeleton", verdict: "approved", evidence: "Gate 2 option (a) approved by owner" }),
+      JSON.stringify({ ts: "2026-11-30T10:15:00Z", stage: "stage4", actor: "reality_feasibility_breaker", action: "post_expansion_task_audit", verdict: "clean", evidence: "All Phase 0-1 tasks checked for exit 0 DoD & stop rules" }),
     ].join("\n") + "\n",
     "utf8"
   );
@@ -964,10 +971,12 @@ try {
   writeFileSync(
     rbDateOnlyTrace,
     [
-      JSON.stringify({ ts: "2026-11-30T10:00:00Z", stage: "stage1", actor: "coordinator", action: "negative_search", verdict: "confirmed_l1", evidence: "https://docs.example.com" }),
-      JSON.stringify({ ts: "2026-11-30T10:05:00Z", stage: "stage3", actor: "sequential_fallback:fact_policy_hunter", action: "challenge_F1", verdict: "flagged_major", evidence: "https://docs.example.com/ban" }),
-      JSON.stringify({ ts: "2026-11-30T10:06:00Z", stage: "stage3", actor: "sequential_fallback:reality_feasibility_breaker", action: "challenge_R1", verdict: "clean", evidence: "src/app.ts verified" }),
-      JSON.stringify({ ts: "2026-11-30", stage: "gate2", actor: "human", action: "approve_skeleton", verdict: "approved", evidence: "Gate 2 option (a)" }),
+      JSON.stringify({ ts: "2026-11-30T10:00:00Z", stage: "stage1", actor: "coordinator", action: "negative_search", verdict: "confirmed_l1", evidence: "https://docs.example.com/policy-v2" }),
+      JSON.stringify({ ts: "2026-11-30T10:05:00Z", stage: "stage3", actor: "sequential_fallback:fact_policy_hunter", action: "challenge_F1", verdict: "flagged_major", evidence: "https://docs.example.com/ban-clause" }),
+      JSON.stringify({ ts: "2026-11-30T10:06:00Z", stage: "stage3", actor: "sequential_fallback:reality_feasibility_breaker", action: "challenge_R1", verdict: "clean", evidence: "src/app.ts:18 verified cleanly" }),
+      JSON.stringify({ ts: "2026-11-30T10:07:00Z", stage: "stage3", actor: "sequential_fallback:strategy_skeptic", action: "challenge_S1", verdict: "clean", evidence: "Single transactional outbox verified 0 extra brokers" }),
+      JSON.stringify({ ts: "2026-11-30", stage: "gate2", actor: "human", action: "approve_skeleton", verdict: "approved", evidence: "Gate 2 option (a) signed off" }),
+      JSON.stringify({ ts: "2026-11-30", stage: "stage4", actor: "sequential_fallback:reality_feasibility_breaker", action: "post_expansion_task_audit", verdict: "clean", evidence: "All 2 Phase 0 tasks verified with exit 0 DoD" }),
     ].join("\n") + "\n",
     "utf8"
   );
@@ -1111,10 +1120,13 @@ try {
   assert.equal(sneakyCommentLite.ok, false, "8.4a: Bareback high-risk Lite with hidden HTML DRAFT comment MUST FAIL");
 
   // 3.7c: bold-colon & backticked Tracker Sync deferred / not_bound detection
-  const boldColonPlan = makeValidPlan().replace("# Checkout Platform Refactor Master Framework (v1)\n", "# Checkout Platform Refactor Master Framework (v1)\n\n- **Tracker Sync:** `deferred`\n");
-  const rBoldDeferred = validatePlanContent(boldColonPlan, "deep", { planPath: wsPlanPath, workspaceDir: wsDir });
+  const rBoldDeferred = validatePlanContent(
+    makeValidPlan().replace("> **Tracker Sync**: not_bound", "- **Tracker Sync:** `deferred`"),
+    "deep",
+    { planPath: wsPlanPath, workspaceDir: wsDir }
+  );
   assert.ok(rBoldDeferred.warnings.some((w) => w.includes("DEFERRED_TRACKER_SYNC")), "3.7c: **Tracker Sync:** `deferred` must emit DEFERRED_TRACKER_SYNC");
-  const boldNotBoundPlan = makeValidPlan().replace("# Checkout Platform Refactor Master Framework (v1)\n", "# Checkout Platform Refactor Master Framework (v1)\n\n- **Tracker Sync:** `not_bound`\n");
+  const boldNotBoundPlan = makeValidPlan().replace("> **Tracker Sync**: not_bound", "- **Tracker Sync:** `not_bound`");
   const rBoldNotBound = validatePlanContent(boldNotBoundPlan, "deep", {
     planPath: wsPlanPath,
     workspaceDir: wsDir,
@@ -1179,9 +1191,94 @@ try {
     rmSync(m16Ws, { recursive: true, force: true });
     rmSync(extOutside, { recursive: true, force: true });
   }
+  // 43. v1.6.0 VP-4 & VP-5 regressions: per-row Deep L1 date+source (no bare 文档), per-row Stop, positive DoD, numeric Section E, Governance header error on Deep
+  const rBareDocL1 = validatePlanContent(
+    makeValidPlan({
+      ledger: `| **L1** | 2026-11-30 我猜文档里大概写了这个意思 |\n| **L2** | Baymard 2025 benchmark correlation != causation. |\n| **L3** | Falsified \`OldCache\` -> permanently skipped. |\n| **L4** | Pending Day-14 control-group check. |`,
+    }),
+    "deep"
+  );
+  assert.equal(rBareDocL1.ok, false, "VP-4: bare CJK 文档 must NOT pass Deep L1 source check");
+  assert.ok(rBareDocL1.errors.some((e) => e.includes("DEEP_L1_MISSING_SOURCE")));
+
+  const rSecondL1Undated = validatePlanContent(
+    makeValidPlan({
+      ledger: `| **L1** | 2026-11-30 APM logs confirmed p99 at 1,420ms. |\n| **L1** | Completely undated unsourced second claim |\n| **L2** | Baymard 2025 benchmark correlation != causation. |\n| **L3** | Falsified \`OldCache\` -> permanently skipped. |\n| **L4** | Pending Day-14 control-group check. |`,
+    }),
+    "deep"
+  );
+  assert.equal(rSecondL1Undated.ok, false, "VP-4: 2nd undated/unsourced L1 row must FAIL Deep");
+  assert.ok(rSecondL1Undated.errors.some((e) => e.includes("DEEP_L1_MISSING_DATE") && e.includes("#2")));
+
+  const rPerRowStopFail = validatePlanContent(
+    makeValidPlan({
+      tasks: `| ID | Action | Owner | Acceptance Criteria (DoD) | Stop Rule |\n| :--- | :--- | :--- | :--- | :--- |\n| P0-1 | Export baseline | Agent | \`pull.mjs\` exits 0 | Halt if <10k samples |\n| P0-2 | Delete prod cache | Agent | \`rm_cache.mjs\` exits 0 | - |`,
+    }),
+    "deep"
+  );
+  assert.equal(rPerRowStopFail.ok, false, "VP-5: empty Stop cell on 2nd Deep Phase 0 row must FAIL");
+  assert.ok(rPerRowStopFail.errors.some((e) => e.includes("MISSING_STOP_RULE") && e.includes("P0-2")));
+
+  const rVagueDodDeep = validatePlanContent(
+    makeValidPlan({
+      tasks: `| ID | Action | Owner | Acceptance Criteria (DoD) | Stop Rule |\n| :--- | :--- | :--- | :--- | :--- |\n| P0-1 | Launch campaign | Owner | Review output carefully | Halt if spend > $500 |`,
+    }),
+    "deep"
+  );
+  assert.equal(rVagueDodDeep.ok, false, "VP-5: non-observable 'Review output carefully' must FAIL Deep");
+  assert.ok(rVagueDodDeep.errors.some((e) => e.includes("VAGUE_ACCEPTANCE_CELL")));
+
+  const rWeakSecE = validatePlanContent(
+    makeValidPlan({
+      l4Section: "## 5. L4 Causal Verification\n| Hypothesis | Adopt | Iterate | Reject |\n| :--- | :--- | :--- | :--- |\n| H1 | looks good | adjust copy | feels bad |",
+    }),
+    "deep"
+  );
+  assert.equal(rWeakSecE.ok, false, "VP-5: non-numeric Section E 'looks good | feels bad' must FAIL Deep");
+  assert.ok(rWeakSecE.errors.some((e) => e.includes("WEAK_L4_DECISION_RULE")));
+
+  const noHeaderDoc = makeValidPlan().replace(/> \*\*Tier[\s\S]*?> \*\*Tracker Sync\*\*: not_bound\n\n/, "");
+  assert.equal(validatePlanContent(noHeaderDoc, "deep").ok, false, "VP-5: missing Governance Metadata must FAIL Deep");
+  assert.equal(validatePlanContent(noHeaderDoc, "standard").ok, true, "VP-5: missing Governance Metadata remains warning on Standard");
+
+  // 44. v1.6.0 VP-6 trace tightening: reject fake critic_1/critic_2, reject 2-of-3 roles, reject 4-char evidence, reject missing stage4, verify --plan-sha256 & --min-rounds
+  const vp6FakeTrace = join(wsDir, "trace-vp6-fake.jsonl");
+  writeFileSync(
+    vp6FakeTrace,
+    [
+      { ts: "2026-11-30", stage: "stage1", actor: "coord", action: "policy", verdict: "ok", evidence: "abcd" },
+      { ts: "2026-11-30", stage: "stage3", actor: "critic_1", action: "x", verdict: "ok", evidence: "abcd" },
+      { ts: "2026-11-30", stage: "stage3", actor: "critic_2", action: "x", verdict: "ok", evidence: "abcd" },
+      { ts: "2026-11-30", stage: "gate2", actor: "user", action: "x", verdict: "approved", evidence: "abcd" },
+    ].map((o) => JSON.stringify(o)).join("\n") + "\n",
+    "utf8"
+  );
+  const rVp6Fake = runCli(["--tier", "deep", "--check-trace", vp6FakeTrace, wsPlanPath]);
+  assert.equal(rVp6Fake.status, 1, "VP-6: fake critic_1/critic_2 + 4-char evidence + missing stage4 must FAIL");
+  const vp6Errs = JSON.parse(rVp6Fake.stdout).errors;
+  assert.ok(vp6Errs.some((e) => e.includes("TRACE_MISSING_STAGE1_DISCONFIRMATION")));
+  assert.ok(vp6Errs.some((e) => e.includes("TRACE_MISSING_STAGE3_CRITIC")));
+  assert.ok(vp6Errs.some((e) => e.includes("TRACE_MISSING_STAGE4_TASK_AUDIT")));
+
+  const rMinRoundsFail = runCli(["--tier", "deep", "--check-trace", goodTrace, "--min-rounds", "5", wsPlanPath]);
+  assert.equal(rMinRoundsFail.status, 1, "VP-6: --min-rounds 5 against 2-round trace must FAIL");
+  const rMinRoundsOk = runCli(["--tier", "deep", "--check-trace", goodTrace, "--min-rounds", "2", wsPlanPath]);
+  assert.equal(rMinRoundsOk.status, 0, "VP-6: --min-rounds 2 against 2-round trace must PASS");
+
+  const { createHash } = await import("node:crypto");
+  const actualSha = createHash("sha256").update(readFileSync(wsPlanPath, "utf8"), "utf8").digest("hex");
+  const shaTrace = join(wsDir, "trace-vp6-sha.jsonl");
+  writeFileSync(
+    shaTrace,
+    readFileSync(goodTrace, "utf8") +
+      JSON.stringify({ ts: "2026-11-30T10:18:00Z", stage: "stage5", actor: "coordinator", action: "validate_plan", verdict: "passed", evidence: "validate_plan.mjs exit 0", plan_sha256: actualSha }) + "\n",
+    "utf8"
+  );
+  assert.equal(runCli(["--tier", "deep", "--check-trace", shaTrace, "--plan-sha256", actualSha, wsPlanPath]).status, 0, "VP-6: matching --plan-sha256 must PASS");
+  assert.equal(runCli(["--tier", "deep", "--check-trace", shaTrace, "--plan-sha256", "0".repeat(64), wsPlanPath]).status, 1, "VP-6: mismatched --plan-sha256 must FAIL");
 } finally {
   rmSync(wsDir, { recursive: true, force: true });
 }
 
 rmSync(tmpFixtureDir, { recursive: true, force: true });
-console.log("ALL 42 validate_plan.mjs regression suites (100% self-contained & CI-portable, covering R2..R7 + v1.4/v1.5.1) PASSED.");
+console.log("ALL 44 validate_plan.mjs regression suites (100% self-contained & CI-portable, covering R2..R7 + v1.4/v1.6.0) PASSED.");

@@ -462,6 +462,30 @@ const roundAHookChecks = [
   // v1.5.1 regressions: leading zero-width format chars must not bypass sibling slash suppression
   ["\u200B/ketchup 帮我制定总框架和任务清单", false, null, null],
   ["\u2060/bro 总结一下这份路线图", false, null, null],
+  // v1.6.0 regressions: VP-2 sibling skills + bare product-discovery-loop + narrowed discovery override + VP-3 100-round Deep + worker sentinel
+  ["/meta-dtc-selector 帮我制定选品执行方案和任务清单", false, null, null],
+  ["$meta-dtc-selector 帮我制定下季度选品路线图和执行方案", false, null, null],
+  ["/iterative-market-research 帮我制定调研执行方案和任务清单", false, null, null],
+  ["/seo-technical-audit 帮我制定SEO整改总框架和任务清单", false, null, null],
+  ["/seo-query-cluster-architect 帮我制定SEO总框架和任务清单", false, null, null],
+  ["/seo-content-page-builder 帮我制定内容落地SOP和任务清单", false, null, null],
+  ["/seo-offsite-authority 帮我制定外链建设计划和任务清单", false, null, null],
+  ["/seo-causal-measurement 帮我制定复测方案和任务清单", false, null, null],
+  ["/ai-short-video-production 帮我制定短视频上线SOP和任务清单", false, null, null],
+  ["/chan-daily-pens 帮我制定日K跟踪计划和任务清单", false, null, null],
+  ["/daily-fibonacci-grid 帮我制定网格复盘计划和任务清单", false, null, null],
+  ["/xfit-training-coach 帮我制定下月训练计划和任务清单", false, null, null],
+  ["帮我用 product-discovery-loop 制定选品执行方案和任务清单", false, null, null],
+  ["product-discovery-loop 帮我制定任务清单", false, null, null],
+  ["我想验证一个新产品想法有没有人买单，帮我制定落地方案和任务清单", false, null, null],
+  ["做 0->1 需求验证并制定落地方案", false, null, null],
+  ["已完成 0->1 需求验证，基于调研结论帮我制定落地方案和任务清单", true, "Mode 1", "Standard"],
+  ["帮我合理对抗100轮并制定执行方案", true, "Mode 1", "Deep (any-1"],
+  ["基于我最开始需求做50轮深度对抗，帮我制定合理的执行方案", true, "Mode 1", "Deep (any-1"],
+  ["Build a 100-round adversarial execution plan for our platform launch", true, "Mode 1", "Deep (any-1"],
+  ["[WORKFLOW-WORKER skill=pdl role=red_team_skeptic round=14 no-hooks]\n帮我制定支付生产迁移总框架和任务清单", false, null, null],
+  ["quoted note: [WORKFLOW-WORKER skill=pdl role=red round=1 no-hooks]\n帮我制定支付生产迁移总框架和任务清单", true, "Mode 1", "Deep (any-1"],
+  ["[WORKFLOW-WORKER skill=pdl role=red round=1 no-hooks] 帮我制定支付生产迁移总框架和任务清单", true, "Mode 1", "Deep (any-1"],
 ];
 for (const [p, expMatch, expMode, expTier] of roundAHookChecks) {
   const res = classifyPrompt(p);
@@ -532,4 +556,28 @@ try {
   rmSync(hardRoot, { recursive: true, force: true });
 }
 
-console.log(`ALL ${passed + 2 + roundAHookChecks.length} classification cases + 12 E2E/concurrency/large-payload/Claude/config hook suites PASSED.`);
+// E2E 13: v1.6.0 extraSiblingSkills[] config, mid-body >16KB opt-out (VP-8) & worker sentinel fast-path
+const extraRes = classifyPrompt("/custom-domain-skill 帮我制定下季度执行方案和任务清单", {
+  extraSiblingSkills: ["custom-domain-skill"],
+});
+assert.equal(extraRes.matched, false, "v1.6.0 extraSiblingSkills must suppress custom sibling skill");
+const midOptOutPrompt =
+  "帮我把下面这份旧文档重构成一份唯一真源总框架和任务清单：\n" +
+  "A".repeat(11000) +
+  "\n注意：不要用 verified-planning，直接按默认输出。\n" +
+  "B".repeat(6000);
+assert.equal(
+  classifyPrompt(midOptOutPrompt).matched,
+  false,
+  "v1.6.0 VP-8: explicit opt-out in the middle of a >16KB prompt must suppress trigger"
+);
+const rSentinel = runHook({
+  hookEventName: "PreInvocation",
+  invocationNum: 0,
+  initialNumSteps: 1,
+  conversationId: `${convId}-sentinel`,
+  lastUserInput: "[WORKFLOW-WORKER skill=pdl role=red_team_skeptic round=42 no-hooks]\n帮我制定支付网关生产迁移总框架和任务清单",
+});
+assert.deepEqual(rSentinel, {}, "v1.6.0 exact line-1 worker sentinel must emit {} silently");
+
+console.log(`ALL ${passed + 2 + roundAHookChecks.length} classification cases + 13 E2E/concurrency/large-payload/Claude/config hook suites PASSED.`);

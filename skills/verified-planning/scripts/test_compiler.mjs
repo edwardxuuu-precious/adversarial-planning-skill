@@ -282,6 +282,7 @@ try {
   assert.ok(wallMd.includes("54 / 100") && wallMd.includes("46 rounds banked for Mode-2"), "epistemic_wall receipt missing");
 
   // 4. infeasible_with_mus MUST emit Status: Terminated / Archived brief (NEVER fake GO!)
+  //    4a. Legacy shape: contradiction_formula + minimal_relaxations[{delta, new_value, note}]
   const bKill = join(tmpRoot, "b-kill");
   const oKill = join(tmpRoot, "o-kill");
   const hpKill = makeFixtureBundle(bKill, {
@@ -291,15 +292,158 @@ try {
         summary: "Minimum compliant MOQ requires $28k cash > $15k hard cap.",
         binding_constraints: ["CH-01", "CH-02"],
         contradiction_formula: "5000 * $5.60 = $28,000 > $15,000",
-        minimal_relaxations: [{ constraint: "CH-01", delta: "+$13,000", note: "Unlocks pilot MOQ" }],
+        minimal_relaxations: [
+          { constraint: "CH-01", delta: "+$13,000", note: "Unlocks pilot MOQ" },
+          { constraint: "CH-02", new_value: "2,500 units", note: "Negotiate lower MOQ" },
+        ],
       },
     },
   });
   const rKill = compileHandoffBundle(hpKill, oKill);
-  assert.equal(rKill.ok, true, `infeasible_with_mus compile failed: ${JSON.stringify(rKill.errors)}`);
+  assert.equal(rKill.ok, true, `infeasible_with_mus (legacy shape) compile failed: ${JSON.stringify(rKill.errors)}`);
   assert.equal(rKill.isKilled, true);
-  assert.equal(hasTopSupersededOrDraftBanner(readFileSync(join(oKill, "master-plan.md"), "utf8")), true);
-  assert.ok(readFileSync(join(oKill, "master-plan.md"), "utf8").includes("CH-01"));
+  const killMd = readFileSync(join(oKill, "master-plan.md"), "utf8");
+  assert.equal(hasTopSupersededOrDraftBanner(killMd), true);
+  assert.ok(killMd.includes("**Contradiction Proof**: `5000 * $5.60 = $28,000 > $15,000`"), "Missing Contradiction Proof (legacy)");
+  assert.ok(killMd.includes("### Ranked Minimal Relaxations"), "Missing Ranked Minimal Relaxations heading (legacy)");
+  assert.ok(killMd.includes("| #1 | CH-01 | +$13,000 | Unlocks pilot MOQ |"), "Missing delta relaxation row");
+  assert.ok(killMd.includes("| #2 | CH-02 | 2,500 units | Negotiate lower MOQ |"), "Missing new_value relaxation row");
+
+  //    4b. INT-03: Canonical PDL v3 / inverse_solver shape: contradiction + ranked_relaxations[{from, to, unit, delta_pct, note}]
+  const bKillV3 = join(tmpRoot, "b-kill-v3");
+  const oKillV3 = join(tmpRoot, "o-kill-v3");
+  const hpKillV3 = makeFixtureBundle(bKillV3, {
+    verdictPatch: {
+      status: "infeasible_with_mus",
+      mus_infeasibility_proof: {
+        binding_constraints: ["price_max_usd<=55.0USD", "cpa_min_usd>=45.0USD", "max_free_rev_pct<=0.0%"],
+        contradiction: "blended_be_cac=$28.50 < cpa_min=$45.00 at price<=55.0USD and free_rev=0%",
+        evidence_ids: ["EV-001"],
+        ranked_relaxations: [
+          { constraint: "price_max_usd", from: 55, to: 72.41, unit: "USD", delta_pct: 31.7, note: "Raises AOV to clear cold CPA" },
+          { constraint: "max_free_rev_pct", from: 0, to: 24.5, unit: "%", delta_pct: 24.5 },
+          { constraint: "cpa_min_usd", current_bound: 45, relaxed_bound: 28.5, unit: "USD", delta_pct: -36.7, clears_full_box: false },
+        ],
+      },
+    },
+  });
+  const rKillV3 = compileHandoffBundle(hpKillV3, oKillV3);
+  assert.equal(rKillV3.ok, true, `infeasible_with_mus (PDL v3 shape) compile failed: ${JSON.stringify(rKillV3.errors)}`);
+  const killV3Md = readFileSync(join(oKillV3, "master-plan.md"), "utf8");
+  assert.ok(
+    killV3Md.includes("**Contradiction Proof**: `blended_be_cac=$28.50 < cpa_min=$45.00 at price<=55.0USD and free_rev=0%`"),
+    "INT-03 regression: contradiction silently dropped!"
+  );
+  assert.ok(killV3Md.includes("**Supporting Evidence**: `EV-001`"), "Missing Supporting Evidence line");
+  assert.ok(
+    killV3Md.includes("| #1 | price_max_usd | 55 -> 72.41 USD (+31.7%) | Raises AOV to clear cold CPA |"),
+    `INT-03 regression: from/to/unit/delta_pct row missing:\n${killV3Md}`
+  );
+  assert.ok(
+    killV3Md.includes("| #2 | max_free_rev_pct | 0 -> 24.5% (+24.5%) |"),
+    "INT-03 regression: zero-bound % relaxation row missing"
+  );
+  assert.ok(
+    killV3Md.includes("| #3 | cpa_min_usd | 45 -> 28.5 USD (-36.7%) | Clears MUS only;"),
+    "INT-03 regression: current_bound/relaxed_bound relaxation row missing"
+  );
+
+  //    4c. INT-07b: Standalone validate_plan.mjs accepts compiled infeasible_with_mus & killed_human_override briefs
+  const cliKillStd = spawnSync(
+    process.execPath,
+    [VALIDATOR_PATH, join(oKillV3, "master-plan.md"), "--handoff", hpKillV3, "--sweep-l3"],
+    { encoding: "utf8" }
+  );
+  assert.equal(cliKillStd.status, 0, `INT-07b standalone standard validate failed: ${cliKillStd.stdout}\n${cliKillStd.stderr}`);
+  assert.equal(JSON.parse(cliKillStd.stdout).mode, "terminated_brief");
+
+  const cliKillDeep = spawnSync(
+    process.execPath,
+    [VALIDATOR_PATH, join(oKillV3, "master-plan.md"), "--tier", "deep", "--workspace", oKillV3, "--strict-workspace", "--sweep-l3", "--handoff", hpKillV3],
+    { encoding: "utf8" }
+  );
+  assert.equal(cliKillDeep.status, 0, `INT-07b standalone deep validate failed: ${cliKillDeep.stdout}\n${cliKillDeep.stderr}`);
+
+  const bHumanKill = join(tmpRoot, "b-human-kill");
+  const oHumanKill = join(tmpRoot, "o-human-kill");
+  const hpHumanKill = makeFixtureBundle(bHumanKill, {
+    verdictPatch: { status: "killed_human_override", reason: "Owner exited niche due to supplier recall", mus_infeasibility_proof: null },
+  });
+  const rHumanKill = compileHandoffBundle(hpHumanKill, oHumanKill);
+  assert.equal(rHumanKill.ok, true, `killed_human_override compile failed: ${JSON.stringify(rHumanKill.errors)}`);
+  const cliHumanKill = spawnSync(
+    process.execPath,
+    [VALIDATOR_PATH, join(oHumanKill, "master-plan.md"), "--tier", "deep", "--workspace", oHumanKill, "--sweep-l3", "--handoff", hpHumanKill],
+    { encoding: "utf8" }
+  );
+  assert.equal(cliHumanKill.status, 0, `killed_human_override standalone validate failed: ${cliHumanKill.stdout}`);
+
+  //    4d. INT-07b negative guards:
+  //        - Terminated brief MUST fail when validated against a LIVE conditional/epistemic_wall handoff!
+  const rTermAsLive = validatePlanContent(killV3Md, "deep", { planPath: join(oKillV3, "master-plan.md"), handoffPath: hp1 });
+  assert.equal(rTermAsLive.ok, false, "Terminated brief MUST NOT pass against live conditional handoff");
+  assert.ok(rTermAsLive.errors.some((e) => e.includes("MISSING_EVIDENCE_TIERS")));
+  assert.ok(rTermAsLive.errors.some((e) => e.includes("MISSING_TASK_TABLE")));
+
+  const rTermAsWall = validatePlanContent(killV3Md, "deep", { planPath: join(oKillV3, "master-plan.md"), handoffPath: hpWall });
+  assert.equal(rTermAsWall.ok, false, "Terminated brief MUST NOT pass against epistemic_wall handoff");
+
+  //        - Live active plan (no Terminated banner) MUST fail against infeasible_with_mus handoff!
+  const rLiveAsKill = validatePlanContent(readFileSync(join(o1, "master-plan.md"), "utf8"), "deep", {
+    planPath: join(o1, "master-plan.md"),
+    handoffPath: hpKillV3,
+  });
+  assert.equal(rLiveAsKill.ok, false, "Live GO/conditional plan MUST NOT pass against infeasible_with_mus handoff");
+  assert.ok(rLiveAsKill.errors.some((e) => e.includes("KILLED_PLAN_MISSING_TERMINATED_BANNER")));
+
+  //        - Silently dropped Contradiction Proof / Minimal Relaxations table MUST fail!
+  const strippedMusMd = killV3Md
+    .replace(/- \*\*Contradiction Proof\*\*:[^\n]*\n?/g, "")
+    .replace(/### Ranked Minimal Relaxations[\s\S]*?(?=\n## 3\.)/g, "");
+  const rDropMus = validatePlanContent(strippedMusMd, "deep", {
+    planPath: join(oKillV3, "master-plan.md"),
+    handoffPath: hpKillV3,
+  });
+  assert.equal(rDropMus.ok, false, "Terminated brief missing contradiction & relaxations MUST fail");
+  assert.ok(rDropMus.errors.some((e) => e.includes("MISSING_MUS_CONTRADICTION")));
+  assert.ok(rDropMus.errors.some((e) => e.includes("MISSING_MUS_RELAXATIONS")));
+
+  //        - Stale prose counter in terminated brief MUST trigger ERR_PROSE_METRIC_DRIFT!
+  const rKillDrift = validatePlanContent(killV3Md + "\n共完成 99条质询。\n", "deep", {
+    planPath: join(oKillV3, "master-plan.md"),
+    handoffPath: hpKillV3,
+  });
+  assert.equal(rKillDrift.ok, false, "Counter drift in terminated brief MUST fail");
+  assert.ok(rKillDrift.errors.some((e) => e.includes("ERR_PROSE_METRIC_DRIFT")));
+
+  //        - Leaked L3 banned token inside terminated execution-kit.md MUST trigger L3_SWEEP_RESIDUAL!
+  const bKillLeak = join(tmpRoot, "b-kill-leak");
+  const oKillLeak = join(tmpRoot, "o-kill-leak");
+  const hpKillLeak = makeFixtureBundle(bKillLeak, {
+    verdictPatch: {
+      status: "infeasible_with_mus",
+      mus_infeasibility_proof: {
+        binding_constraints: ["CH-01"],
+        contradiction: "unit_cm < 0",
+        ranked_relaxations: [{ constraint: "CH-01", from: 10, to: 20, unit: "USD", delta_pct: 100 }],
+      },
+    },
+    handoff: {
+      kit_sections: {
+        relaxation_probes: "- Probe angle using FDACureClaim headline after amending anchor.",
+      },
+    },
+  });
+  const rKillLeak = compileHandoffBundle(hpKillLeak, oKillLeak);
+  assert.equal(rKillLeak.ok, false, "Leaked L3 token in terminated execution-kit.md MUST fail");
+  assert.ok(rKillLeak.errors.some((e) => e.includes("L3_SWEEP_RESIDUAL") && e.includes("FDACureClaim")));
+  const cliKillLeak = spawnSync(
+    process.execPath,
+    [VALIDATOR_PATH, join(oKillLeak, "master-plan.md"), "--tier", "deep", "--workspace", oKillLeak, "--sweep-l3", "--handoff", hpKillLeak],
+    { encoding: "utf8" }
+  );
+  assert.equal(cliKillLeak.status, 1, "Standalone validate_plan --sweep-l3 MUST catch L3 leak in terminated execution-kit.md");
+  assert.ok(cliKillLeak.stdout.includes("L3_SWEEP_RESIDUAL"));
 
   // 5. L3 banned token leaked inside execution-kit.md ad copy MUST FAIL L3_SWEEP_RESIDUAL!
   const bLeak = join(tmpRoot, "b-leak");

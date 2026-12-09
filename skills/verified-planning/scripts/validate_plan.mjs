@@ -303,6 +303,24 @@ export function hasTopDraftBanner(text) {
  * Check ONLY YAML frontmatter `status:` (stripping inline `#` comments, supporting CJK) or top preamble
  * for a non-negated Superseded / Terminated / Archived / Deprecated / DRAFT banner.
  */
+const TERMINATED_VERDICT_STATUSES = new Set(["infeasible_with_mus", "killed_human_override"]);
+
+function hasTopTerminatedBanner(rawMd) {
+  const { frontmatter, body } = parseLeadingFrontmatter(String(rawMd || "").replace(/^\uFEFF/, ""));
+  if (frontmatter) {
+    for (const fmLine of frontmatter.split(/\r?\n/)) {
+      const cleanFm = fmLine.replace(/\s+#.*$/, "").trim();
+      if (/^status\s*:\s*["']?(?:terminated(?:\s*\/\s*archived)?|archived|已终止|已废止|已归档)["']?\s*$/i.test(cleanFm)) {
+        return true;
+      }
+    }
+  }
+  const preambleLines = getTopPreambleLines(body, 8);
+  const TOP_TERM_RE =
+    /^(?:>\s*)?(?:[^\p{L}\p{N}\s]{1,4}\s*)?(?:Status|状态)\s*[:：]\s*(?:Terminated(?:\s*\/\s*Archived)?\b|已终止|已废止)/iu;
+  return preambleLines.some((l) => TOP_TERM_RE.test(l.replace(/\*\*|__/g, "")));
+}
+
 export function hasTopSupersededOrDraftBanner(rawMd) {
   const { frontmatter, body } = parseLeadingFrontmatter(String(rawMd || "").replace(/^\uFEFF/, ""));
   if (frontmatter) {
@@ -1229,6 +1247,22 @@ export function validateHandoffBundle(handoffPath, planText = "", workspaceDir =
     }
   }
 
+  const mus = verdict.mus_infeasibility_proof;
+  const musContradiction =
+    mus && typeof mus === "object"
+      ? [mus.contradiction, mus.contradiction_formula].find((v) => typeof v === "string" && v.trim().length > 0) || ""
+      : "";
+  const musChecks =
+    mus && typeof mus === "object"
+      ? {
+          hasBindingConstraints: Array.isArray(mus.binding_constraints) && mus.binding_constraints.length > 0,
+          hasContradiction: Boolean(musContradiction),
+          hasRelaxations:
+            (Array.isArray(mus.ranked_relaxations) && mus.ranked_relaxations.length > 0) ||
+            (Array.isArray(mus.minimal_relaxations) && mus.minimal_relaxations.length > 0),
+        }
+      : null;
+
   // Deduplicate any repeated error lines
   const uniqErrors = [...new Set(errors)];
   return {
@@ -1238,6 +1272,7 @@ export function validateHandoffBundle(handoffPath, planText = "", workspaceDir =
     l3Tokens: [...new Set(l3Tokens)],
     counters: computedCounters,
     verdictStatus: verdict.status,
+    musChecks,
   };
 }
 
@@ -1412,6 +1447,7 @@ export function auditWorkspace({
   strictWorkspace = false,
   sweepL3 = false,
   sweepExts = [".md", ".txt"],
+  sweepTerminatedCompanions = false,
 }) {
   const errors = [];
   const warnings = [];
@@ -1685,7 +1721,13 @@ export function auditWorkspace({
             } catch {
               continue;
             }
-            if (ext === ".md" && hasTopSupersededOrDraftBanner(raw)) continue;
+            if (
+              ext === ".md" &&
+              hasTopSupersededOrDraftBanner(raw) &&
+              !(sweepTerminatedCompanions && linkedCompanionRealpaths.has(fullReal))
+            ) {
+              continue;
+            }
             sweptFiles++;
             scanActiveContentForTokens(raw, rel, STRUCTURED_EXTS.has(ext));
           }
@@ -1727,7 +1769,11 @@ export function validatePlanContent(rawText, tier, options = {}) {
   const withoutFrontmatter = stripLeadingFrontmatter(withoutBom);
   const text = stripHtmlComments(stripFencedCodeBlocks(withoutFrontmatter));
   const len = text.trim().length;
-  const minLen = resolvedTier === "deep" ? 2500 : resolvedTier === "standard" ? 900 : 220;
+  const preHandoff = options?.handoffPath
+    ? validateHandoffBundle(options.handoffPath, withoutBom, options?.workspaceDir || null)
+    : null;
+  const isTerminatedHandoff = Boolean(preHandoff && TERMINATED_VERDICT_STATUSES.has(preHandoff.verdictStatus));
+  const minLen = isTerminatedHandoff ? 220 : resolvedTier === "deep" ? 2500 : resolvedTier === "standard" ? 900 : 220;
   if (len < minLen) {
     errors.push(`TOO_SHORT: document is ${len} non-code chars (minimum for tier "${resolvedTier}" is ${minLen}).`);
   }
@@ -1774,6 +1820,57 @@ export function validatePlanContent(rawText, tier, options = {}) {
   const tables = parseMarkdownTables(text);
   const { found: evidenceTiers, tierBodies, evidenceTableIndices } = findEvidenceTiers(text, tables);
 
+  let numberedTaskRows = 0;
+  let validTaskTableCount = 0;
+
+  if (isTerminatedHandoff) {
+    if (!hasTopTerminatedBanner(withoutBom)) {
+      errors.push(
+        `KILLED_PLAN_MISSING_TERMINATED_BANNER: handoff verdict "${preHandoff.verdictStatus}" requires a top "Status: Terminated / Archived" banner (never a live GO plan).`
+      );
+    }
+    if (/^(?:>\s*)?(?:\*\*|__)?(?:Status|Verdict|结论)(?:\*\*|__)?\s*[:：]\s*(?:\*\*|__)?`?GO\b/im.test(text)) {
+      errors.push(`FAKE_GO_ON_TERMINATED: terminated brief for "${preHandoff.verdictStatus}" cannot declare live Status/Verdict GO.`);
+    }
+    if (
+      !/(?:^|\n)#{1,4}\s+[^\n]*(?:MUS|Minimal\s+Unsatisfiable|Infeasibility|Termination\s+Proof|Kill\s+Rationale|Contradiction|不可行|终止证明|终止原因|矛盾证明)/i.test(
+        text
+      )
+    ) {
+      errors.push(
+        `MISSING_TERMINATION_PROOF: terminated brief for "${preHandoff.verdictStatus}" requires a MUS / Infeasibility / Termination Proof section.`
+      );
+    }
+    if (preHandoff.verdictStatus === "infeasible_with_mus" && preHandoff.musChecks) {
+      if (preHandoff.musChecks.hasBindingConstraints && !/(?:Binding\s+Constraints?|约束冲突|绑定约束)/i.test(text)) {
+        errors.push(`MISSING_MUS_BINDING_CONSTRAINTS: infeasible_with_mus brief omits binding constraints present in handoff.`);
+      }
+      if (preHandoff.musChecks.hasContradiction && !/(?:Contradiction(?:\s+Proof)?|矛盾证明|冲突公式)/i.test(text)) {
+        errors.push(`MISSING_MUS_CONTRADICTION: infeasible_with_mus brief omits contradiction proof present in handoff.`);
+      }
+      if (preHandoff.musChecks.hasRelaxations) {
+        const hasRelaxHeading = /(?:(?:Ranked\s+)?Minimal\s+Relaxations?|最小松弛)/i.test(text);
+        const hasRelaxRows =
+          tables.some(
+            (t) =>
+              t.rows.length > 0 &&
+              /(?:relax|constraint|delta|松弛|约束|调整)/i.test(`${t.headers.join(" ")} ${t.heading || ""}`)
+          ) || /(?:Minimal\s+Relaxations?|最小松弛)[^\n]*\n+(?:\s*(?:[-*+]|\d+[.)])\s+\S)/i.test(text);
+        if (!hasRelaxHeading || !hasRelaxRows) {
+          errors.push(`MISSING_MUS_RELAXATIONS: infeasible_with_mus brief omits minimal relaxations table/items present in handoff.`);
+        }
+      }
+    }
+    if (
+      !/(?:Minimal\s+Relaxations?|Wind[- ]?Down|Hard\s+Stop|Relaxation\s+Probes?|最小松弛|止损退出|硬停止|停止执行)/i.test(
+        text
+      )
+    ) {
+      errors.push(
+        `MISSING_RELAXATIONS_OR_WINDDOWN: terminated brief must include Minimal Relaxations or Wind-Down / Hard Stop guidance.`
+      );
+    }
+  } else {
   if (resolvedTier === "standard" || resolvedTier === "deep") {
     const missing = ["L1", "L2", "L3", "L4"].filter((lvl) => !evidenceTiers.has(lvl));
     if (missing.length > 0) {
@@ -1846,8 +1943,6 @@ export function validatePlanContent(rawText, tier, options = {}) {
   const NON_TASK_SUMMARY_HEADING = /(?:coarse\s+milestone|milestones?|module|framework|architecture|red-?team|adversarial|resolution|粗里程碑|里程碑|模块|框架|红队|对抗|裁决)/i;
   const SUMMARY_ONLY_HDR = /(?:\b(?:module|milestone|finding|resolution|mechanism|bottleneck|omission)\b|粗里程碑|发现|裁决|机制|瓶颈)/i;
 
-  let numberedTaskRows = 0;
-  let validTaskTableCount = 0;
   let invalidTaskTableCount = 0;
   let anyAcceptanceCol = false;
   let anyOwnershipCol = false;
@@ -2045,10 +2140,12 @@ export function validatePlanContent(rawText, tier, options = {}) {
       );
     }
   }
+  }
 
   const out = {
     ok: errors.length === 0,
     tier: resolvedTier,
+    ...(isTerminatedHandoff ? { mode: "terminated_brief" } : {}),
     stats: { chars: len, tables: tables.length, numberedTaskRows, validTaskTableCount },
     errors,
     warnings,
@@ -2056,8 +2153,8 @@ export function validatePlanContent(rawText, tier, options = {}) {
 
   // Optional execution_handoff.v1 validation (zero SQLite dependency!)
   let mergedConfig = config;
-  if (options?.handoffPath) {
-    const ho = validateHandoffBundle(options.handoffPath, withoutBom, options?.workspaceDir || null);
+  if (preHandoff) {
+    const ho = preHandoff;
     errors.push(...ho.errors);
     warnings.push(...ho.warnings);
     out.handoffAudit = {
@@ -2097,6 +2194,7 @@ export function validatePlanContent(rawText, tier, options = {}) {
       strictWorkspace: Boolean(options.strictWorkspace),
       sweepL3: Boolean(options.sweepL3),
       sweepExts: Array.isArray(options.sweepExts) && options.sweepExts.length > 0 ? options.sweepExts : [".md", ".txt"],
+      sweepTerminatedCompanions: isTerminatedHandoff,
     });
     errors.push(...wsRes.errors);
     warnings.push(...wsRes.warnings);

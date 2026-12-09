@@ -17,8 +17,6 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, statSy
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  auditWorkspace,
-  hasTopSupersededOrDraftBanner,
   validateHandoffBundle,
   validatePlanContent,
 } from "./validate_plan.mjs";
@@ -136,14 +134,75 @@ export function projectDrawers(claims, evidence, l3BannedTokens = [], fallbackDa
   return drawers;
 }
 
+function formatRelaxationRow(r) {
+  if (typeof r === "string") {
+    return { constraint: "-", delta: r.trim() || "?", note: "Re-evaluate after Gate L3-A" };
+  }
+  if (!r || typeof r !== "object") {
+    return { constraint: "?", delta: "?", note: "Re-evaluate after Gate L3-A" };
+  }
+  const constraint = r.constraint || r.param || r.lever || r.label || "?";
+  const fromVal = r.from ?? r.current_bound;
+  const toVal = r.to ?? r.relaxed_bound;
+  const unitRaw = typeof r.unit === "string" ? r.unit.trim() : "";
+  const unitSuffix = !unitRaw ? "" : unitRaw === "%" ? "%" : ` ${unitRaw}`;
+  const hasFromTo =
+    fromVal !== undefined && fromVal !== null && fromVal !== "" &&
+    toVal !== undefined && toVal !== null && toVal !== "";
+  const deltaPctNum =
+    typeof r.delta_pct === "number" && Number.isFinite(r.delta_pct)
+      ? r.delta_pct
+      : typeof r.delta_pct === "string" && r.delta_pct.trim() !== "" && Number.isFinite(Number(r.delta_pct))
+        ? Number(r.delta_pct)
+        : null;
+  const pctSuffix =
+    deltaPctNum !== null
+      ? ` (${deltaPctNum > 0 ? "+" : ""}${deltaPctNum}%)`
+      : typeof r.delta_pct === "string" && r.delta_pct.trim()
+        ? ` (${r.delta_pct.trim()})`
+        : "";
+
+  const hasDelta = r.delta !== undefined && r.delta !== null && String(r.delta).trim() !== "";
+  const hasNewVal = r.new_value !== undefined && r.new_value !== null && String(r.new_value).trim() !== "";
+
+  let delta = "?";
+  if (hasFromTo) {
+    delta = `${fromVal} -> ${toVal}${unitSuffix}${pctSuffix}`;
+  } else if (hasDelta && hasNewVal) {
+    const dStr = typeof r.delta === "number" ? `${r.delta}${unitSuffix}` : String(r.delta).trim();
+    const nStr = typeof r.new_value === "number" ? `${r.new_value}${unitSuffix}` : String(r.new_value).trim();
+    delta = `${dStr} (-> ${nStr})${pctSuffix}`;
+  } else if (hasDelta) {
+    const dStr = typeof r.delta === "number" ? `${r.delta}${unitSuffix}` : String(r.delta).trim();
+    delta = `${dStr}${pctSuffix}`;
+  } else if (hasNewVal) {
+    const nStr = typeof r.new_value === "number" ? `${r.new_value}${unitSuffix}` : String(r.new_value).trim();
+    delta = `${nStr}${pctSuffix}`;
+  } else if (typeof r.summary === "string" && r.summary.trim()) {
+    delta = r.summary.trim();
+  }
+
+  const note =
+    r.note ||
+    r.impact ||
+    (r.clears_full_box === false
+      ? "Clears MUS only; secondary constraints remain after Gate L3-A"
+      : "Re-evaluate after Gate L3-A");
+  return { constraint: String(constraint), delta: String(delta), note: String(note) };
+}
+
 function buildKilledMasterPlan({ handoff, counters, drawers, obsDate, linkedFiles }) {
   const verdict = handoff.stage_a_verdict || {};
   const anchor = handoff.anchor_contract || {};
   const mus = verdict.mus_infeasibility_proof;
+  const contradictionText =
+    mus && typeof mus === "object"
+      ? [mus.contradiction, mus.contradiction_formula].find((v) => typeof v === "string" && v.trim().length > 0)?.trim() || ""
+      : "";
   const statusLabel = verdict.status === "infeasible_with_mus" ? "Infeasible (MUS)" : "Killed (Human Override)";
 
   const lines = [
-    `> **Status: Terminated / Archived** on ${obsDate} (verdict: \`${verdict.status}\`; reason: ${escapePipe(mus?.summary || verdict.reason || "Stage A verdict terminated branch — do NOT execute live")}).`,
+    `> **Status: Terminated / Archived** on ${obsDate} (verdict: \`${verdict.status}\`; reason: ${escapePipe(mus?.summary || contradictionText || verdict.reason || "Stage A verdict terminated branch — do NOT execute live")}).`,
     "",
     `# ${escapePipe(handoff.project_id || "Project")} — Infeasibility & Minimal-Relaxation Brief`,
     "",
@@ -166,13 +225,30 @@ function buildKilledMasterPlan({ handoff, counters, drawers, obsDate, linkedFile
   if (mus && typeof mus === "object") {
     if (mus.summary) lines.push(`- **Summary**: ${escapePipe(mus.summary)}`);
     if (Array.isArray(mus.binding_constraints) && mus.binding_constraints.length > 0) {
-      lines.push(`- **Binding Constraints**: ${mus.binding_constraints.map((x) => `\`${escapePipe(x)}\``).join(", ")}`);
+      const fmtBinding = (x) => {
+        if (typeof x === "string") return x;
+        if (x && typeof x === "object" && x.constraint) {
+          return `${x.constraint}${x.operator || ""}${x.bound ?? ""}${x.unit || ""}`;
+        }
+        return JSON.stringify(x);
+      };
+      lines.push(`- **Binding Constraints**: ${mus.binding_constraints.map((x) => `\`${escapePipe(fmtBinding(x))}\``).join(", ")}`);
     }
-    if (mus.contradiction_formula) lines.push(`- **Contradiction Proof**: \`${escapePipe(mus.contradiction_formula)}\``);
-    if (Array.isArray(mus.minimal_relaxations) && mus.minimal_relaxations.length > 0) {
+    if (contradictionText) lines.push(`- **Contradiction Proof**: \`${escapePipe(contradictionText)}\``);
+    if (Array.isArray(mus.evidence_ids) && mus.evidence_ids.length > 0) {
+      lines.push(`- **Supporting Evidence**: ${mus.evidence_ids.map((x) => `\`${escapePipe(x)}\``).join(", ")}`);
+    }
+    const rawRelaxations =
+      Array.isArray(mus.ranked_relaxations) && mus.ranked_relaxations.length > 0
+        ? mus.ranked_relaxations
+        : Array.isArray(mus.minimal_relaxations)
+          ? mus.minimal_relaxations
+          : [];
+    if (rawRelaxations.length > 0) {
       lines.push("", "### Ranked Minimal Relaxations (Requires Explicit Anchor Amendment)", "| Rank | Constraint to Relax | Required Delta | Unlocked Viability Note |", "| :--- | :--- | :--- | :--- |");
-      mus.minimal_relaxations.forEach((r, idx) => {
-        lines.push(`| #${idx + 1} | ${escapePipe(r.constraint || r.param || "?")} | ${escapePipe(r.delta || r.new_value || "?")} | ${escapePipe(r.note || r.impact || "Re-evaluate after Gate L3-A")} |`);
+      rawRelaxations.forEach((r, idx) => {
+        const row = formatRelaxationRow(r);
+        lines.push(`| #${idx + 1} | ${escapePipe(row.constraint)} | ${escapePipe(row.delta)} | ${escapePipe(row.note)} |`);
       });
     }
   } else {
@@ -643,44 +719,22 @@ export function compileHandoffBundle(handoffPath, outDir, { validate = true } = 
   const warnings = [...preCheck.warnings];
   let validation = null;
   if (validate) {
-    if (isKilled) {
-      if (!hasTopSupersededOrDraftBanner(masterMd)) {
-        errors.push("KILLED_PLAN_MISSING_TERMINATED_BANNER: killed master-plan.md must begin with Status: Terminated / Archived.");
-      }
-      const hoCheck = validateHandoffBundle(absHandoff, masterMd, absOut);
-      errors.push(...hoCheck.errors);
-      // Even on killed briefs, sweep non-L3 prose in execution-kit.md against banned tokens
-      if (preCheck.l3Tokens.length > 0) {
-        const strippedKit = kitMd.replace(/^> \*\*Status: Terminated \/ Archived\*\*[^\n]*\n?/i, "");
-        const wsCheck = auditWorkspace({
-          planPath: kitPath,
-          planText: strippedKit,
-          workspaceDir: absOut,
-          config: { forbiddenTerms: preCheck.l3Tokens },
-          l3Entries: drawers.L3,
-          sweepL3: true,
-        });
-        errors.push(...wsCheck.errors);
-      }
-      validation = { mode: "killed_infeasibility_brief", ok: errors.length === 0 };
-    } else {
-      const res = validatePlanContent(masterMd, "deep", {
-        planPath: masterPath,
-        workspaceDir: absOut,
-        strictWorkspace: true,
-        sweepL3: true,
-        handoffPath: absHandoff,
-      });
-      errors.push(...res.errors);
-      warnings.push(...res.warnings);
-      validation = {
-        mode: "deep_ssot_kit",
-        ok: res.ok,
-        stats: res.stats,
-        workspaceAudit: res.workspaceAudit,
-        handoffAudit: res.handoffAudit,
-      };
-    }
+    const res = validatePlanContent(masterMd, "deep", {
+      planPath: masterPath,
+      workspaceDir: absOut,
+      strictWorkspace: true,
+      sweepL3: true,
+      handoffPath: absHandoff,
+    });
+    errors.push(...res.errors);
+    warnings.push(...res.warnings);
+    validation = {
+      mode: isKilled ? "killed_infeasibility_brief" : "deep_ssot_kit",
+      ok: res.ok,
+      stats: res.stats,
+      workspaceAudit: res.workspaceAudit,
+      handoffAudit: res.handoffAudit,
+    };
   }
 
   const uniqErrors = [...new Set(errors)];

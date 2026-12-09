@@ -175,7 +175,7 @@ const EXPLICIT_NEGATION_POST = /(?:verified-planning|这个\s*skill).{0,16}(?:�
 const SELF_MAINTENANCE_NEG = /(?:verified-planning.{0,30}(?:插件|hook\.mjs|validate_plan\.mjs|test_hook\.mjs|test_validator\.mjs|SKILL\.md|hooks\.json|plugin\.json|触发器)|(?:hook\.mjs|validate_plan\.mjs|test_hook\.mjs|test_validator\.mjs|SKILL\.md|hooks\.json).{0,24}(?:bug|报错|修|改|测试))/i;
 const META_SKILL_DISCUSSION_NEG = /(?:这个\s*skill|把.*做成\s*skill|升级.*skill|合并.*skill|整理(?:一下)?(?:你的|刚才的|上面的)?回复|解释给我听)/i;
 
-const NEGATED_PLAN_INTENT_NEG = /(?:(?:不要|别|不用|无需|不必)(?:再)?(?:做|写|出|列|搞)?(?:任何)?(?:规划|计划|方案|框架|路线图)|\b(?:don'?t|do\s+not|no|never|without)\s+(?:(?:make|write|create|build|draft|do)\s+)?(?:any\s+)?(?:plan(?:ning)?|roadmap|framework)\b)/i;
+const NEGATED_PLAN_INTENT_NEG = /(?:(?:不要|别|先别|暂不|不用|无需|不必)(?:再)?(?:急着|着急|马上去?|立刻|直接)?(?:做|写|制定|生成|出|列|搞)?(?:一?[份套个]|任何|完整)?(?:执行|落地|行动)?(?:规划|计划|方案|框架|路线图)|\b(?:don'?t|do\s+not|no|never|without)\s+(?:(?:rush\s+to\s+)?(?:make|write|create|build|draft|do)\s+)?(?:any\s+)?(?:plan(?:ning)?|roadmap|framework)\b)/i;
 const PERSONAL_LIFESTYLE_PLAN_NEG = /(?:(?:健身|训练|撸铁|增肌|减脂|减肥|饮食|食谱|旅游|旅行|行程|出游|自由行|自驾游|学习|备考|复习|考研|雅思|托福|读书|早睡|作息|婚礼|旅行).{0,6}(?:计划|规划|清单|攻略)|\b(?:meal|diet|workout|fitness|exercise|training|travel|trip|vacation|itinerary|study|exam|reading|wedding)\s+(?:plan|schedule|checklist)\b)/i;
 const PURE_SEO_301_NEG = /(?:(?:规划|制定|设计|整理|输出)(?:一下|一份)?\s*301\b|\b301\s+redirect\s+(?:plan|map|mapping|strategy|rules?)\b)/i;
 const PURE_COMPARE_PRICING_NEG = /(?:^(?:compare|contrast)\b.{0,48}\b(?:pricing|prices?|cost|costs|tiers?)\b|(?:对比|比较)(?:一下)?.{0,28}(?:价格|定价|费用|套餐|年费))/i;
@@ -467,21 +467,21 @@ export function classifyPrompt(rawPrompt, config = null) {
     return { matched: false, reason: "pure_bugfix" };
   }
 
-  // 6. Mode 2: Mid-flight conflict / surgical reopen (and Mode 2B positive precondition unlock)
+  // 6. Mode 2B positive precondition unlock (takes precedence over generic reopen verb unless explicit conflict reopen) & Mode 2 conflict reopen
+  if (isPositiveUnlockReopen(prompt) && !EXPLICIT_CONFLICT_REOPEN.test(prompt)) {
+    return {
+      matched: true,
+      mode: "Mode 2B",
+      tierHint: "Unlock L1",
+      reason: "precondition_unlock",
+    };
+  }
   if (isConflictReopen(prompt)) {
     return {
       matched: true,
       mode: "Mode 2",
       tierHint: "Level 1 / 2 / 3",
       reason: "conflict_reopen",
-    };
-  }
-  if (isPositiveUnlockReopen(prompt)) {
-    return {
-      matched: true,
-      mode: "Mode 2B",
-      tierHint: "Unlock L1",
-      reason: "precondition_unlock",
     };
   }
 

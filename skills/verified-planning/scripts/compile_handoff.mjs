@@ -51,6 +51,14 @@ function escapePipe(text) {
     .trim();
 }
 
+function fmtUsd(val, decimals = null) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return String(val ?? "?");
+  const abs = Math.abs(n);
+  const s = decimals !== null ? abs.toFixed(decimals) : Number.isInteger(abs) ? abs.toFixed(0) : abs.toFixed(2);
+  return n < 0 ? `-$${s}` : `$${s}`;
+}
+
 function isoDateOnly(raw) {
   const m = String(raw || "").match(/(\d{4}-\d{2}-\d{2})/);
   return m ? m[1] : new Date().toISOString().slice(0, 10);
@@ -370,11 +378,21 @@ function buildConditionalUnlockMasterPlan({ handoff, counters, drawers, obsDate,
   const targetStr = pt
     ? `${pt.metric || "net_margin_pct"} ${pt.op || ">="} ${pt.target}${pt.unit === "%" ? "%" : ` ${pt.unit || ""}`}`.trim()
     : "target net margin >= 15.0% (confirm in unit-econ-receipt.json)";
+  const bgVal = bg && typeof bg === "object" ? (bg.metric_value ?? bg.net_margin_pct ?? bg.current_value) : undefined;
+  const bgUnit = bg && typeof bg === "object" ? (bg.unit ?? (bg.net_margin_pct != null ? "%" : "")) : "";
+  const bgUnitSuf = bgUnit === "%" ? "%" : bgUnit ? ` ${bgUnit}` : "";
+  const bgGap =
+    bg && typeof bg === "object"
+      ? bg.gap_to_target ??
+        (typeof bgVal === "number" && Number.isFinite(bgVal) && pt && typeof pt.target === "number" && Number.isFinite(pt.target) && (!bgUnit || !pt.unit || bgUnit === pt.unit)
+          ? Number((bgVal - pt.target).toFixed(2))
+          : undefined)
+      : undefined;
   const deficitStr =
     typeof bg === "number"
       ? `baseline gap ${bg}`
       : bg && typeof bg === "object"
-        ? `baseline ${bg.metric_value ?? "?"}${bg.unit === "%" ? "%" : ` ${bg.unit || ""}`}, gap_to_target=${bg.gap_to_target ?? "?"}${bg.unit === "%" ? "%" : ""}${bg.unit_cm_usd != null ? `, unit_cm=$${bg.unit_cm_usd}` : ""}`
+        ? `baseline ${bgVal ?? "?"}${bgUnitSuf}${bgGap != null ? `, gap_to_target=${bgGap}${bgUnit === "%" ? "%" : ""}` : ""}${bg.unit_cm_usd != null ? `, unit_cm=${fmtUsd(bg.unit_cm_usd, 2)}` : ""}`
         : mus?.summary || contradictionText || (sel.unit_cm_pct != null ? `baseline unit_cm_pct=${sel.unit_cm_pct}% below target` : "baseline fails current constraint box");
 
   const l1Rows = drawers.L1.length > 0
@@ -410,12 +428,12 @@ function buildConditionalUnlockMasterPlan({ handoff, counters, drawers, obsDate,
 
   const p0Tasks = [];
   pcs.slice(0, 3).forEach((pc, idx) => {
-    const reqTxt = pc.requirement || pc.statement || "Verify precondition";
+    const reqTxt = pc.requirement || pc.statement || pc.condition || "Verify precondition";
     p0Tasks.push({
       id: `P0-${idx + 1}`,
       action: `Verify precondition \`${escapePipe(pc.id || `PC-0${idx + 1}`)}\` (${escapePipe(pc.status || "unmet")}): ${escapePipe(reqTxt)}`,
       owner: "Owner + Agent",
-      dod: escapePipe(pc.verifiable_check || "Primary receipt / quote logged with SHA-256 and exit 0 validation"),
+      dod: escapePipe(pc.verifiable_check || pc.verification_check || pc.evidence_needed || "Primary receipt / quote logged with SHA-256 and exit 0 validation"),
       stop: `Pause scale spend if \`${escapePipe(pc.id || `PC-0${idx + 1}`)}\` remains unmet; switch to sibling unlock path or hold`,
     });
   });
@@ -514,7 +532,7 @@ function buildConditionalUnlockMasterPlan({ handoff, counters, drawers, obsDate,
     "| :--- | :--- | :--- | :--- | :--- |",
     ...bcs.map((b, i) => {
       if (typeof b === "string") return `| \`BC-0${i + 1}\` | — | See rule | ${escapePipe(b)} | — |`;
-      return `| \`${escapePipe(b.id || `BC-0${i + 1}`)}\` | ${escapePipe(b.param || b.name || "-")} | ${escapePipe(b.valid_when || "-")} | ${escapePipe(b.breaks_when || "-")} | ${escapePipe(b.step_impact || b.note || "-")} |`;
+      return `| \`${escapePipe(b.id || `BC-0${i + 1}`)}\` | ${escapePipe(b.param || b.parameter || b.metric || b.name || "-")} | ${escapePipe(b.valid_when || "-")} | ${escapePipe(b.breaks_when || "-")} | ${escapePipe(b.step_impact || b.note || "-")} |`;
     }),
     "",
     "### B.1.2 · 前置条件（Preconditions — Must Hold Before Spend）",
@@ -522,7 +540,7 @@ function buildConditionalUnlockMasterPlan({ handoff, counters, drawers, obsDate,
     "| ID | Gate | Precondition Requirement | Status | Verifiable Check |",
     "| :--- | :--- | :--- | :--- | :--- |",
     ...pcs.map((pc, i) =>
-      `| \`${escapePipe(pc.id || `PC-0${i + 1}`)}\` | \`${escapePipe(pc.gate || "must_hold_before_spend")}\` | ${escapePipe(pc.requirement || pc.statement || "-")} | \`${escapePipe(pc.status || "unmet")}\` | ${escapePipe(pc.verifiable_check || pc.verification_check || "Primary receipt + SHA-256")} |`
+      `| \`${escapePipe(pc.id || `PC-0${i + 1}`)}\` | \`${escapePipe(pc.gate || "must_hold_before_spend")}\` | ${escapePipe(pc.requirement || pc.statement || pc.condition || "-")} | \`${escapePipe(pc.status || "unmet")}\` | ${escapePipe(pc.verifiable_check || pc.verification_check || pc.evidence_needed || "Primary receipt + SHA-256")} |`
     ),
     "",
     "### B.1.3 · 必要条件（Necessary Conditions — Mandatory Scope for Target Profit）",
@@ -533,7 +551,7 @@ function buildConditionalUnlockMasterPlan({ handoff, counters, drawers, obsDate,
       const u = String(nc.unit || "").trim();
       const uSuf = !u ? "" : u === "%" ? "%" : ` ${u}`;
       const bt = nc.target !== undefined ? `${nc.baseline ?? "?"} -> ${nc.op || ""} ${nc.target}${uSuf}` : escapePipe(nc.requirement || "-");
-      return `| \`${escapePipe(nc.id || `NC-0${i + 1}`)}\` | \`${escapePipe(nc.scope || channel)}\` | \`${escapePipe(nc.metric || nc.param || "-")}\` | ${escapePipe(bt)} | ${escapePipe(nc.why_irreplaceable || nc.note || "Irreplaceable in declared scope")} |`;
+      return `| \`${escapePipe(nc.id || `NC-0${i + 1}`)}\` | \`${escapePipe(nc.scope || channel)}\` | \`${escapePipe(nc.metric || nc.condition || nc.lever || nc.param || "-")}\` | ${escapePipe(bt)} | ${escapePipe(nc.why_irreplaceable || nc.rationale || nc.note || "Irreplaceable in declared scope")} |`;
     }),
     "",
     "### B.2 · Multi-Path Sufficient Profit-Unlock Matrix (`OR` Across Paths · `AND` Inside Each Path)",
@@ -555,9 +573,9 @@ function buildConditionalUnlockMasterPlan({ handoff, counters, drawers, obsDate,
         typeof peq === "string"
           ? peq
           : peq && typeof peq === "object"
-            ? `${peq.net_margin_pct != null ? `${peq.net_margin_pct}% net` : ""}${peq.unit_profit_usd != null ? ` ($${peq.unit_profit_usd}/unit)` : ""}${peq.formula ? ` [${peq.formula}]` : ""}`.trim() || JSON.stringify(peq)
+            ? `${peq.net_margin_pct != null ? `${peq.net_margin_pct}% net` : ""}${peq.unit_profit_usd != null ? ` (${fmtUsd(peq.unit_profit_usd, 2)}/unit)` : ""}${peq.monthly_profit_usd != null ? ` (${fmtUsd(peq.monthly_profit_usd)}/mo)` : ""}${peq.formula ? ` [${peq.formula}]` : ""}`.trim() || JSON.stringify(peq)
             : "See unit-econ-receipt.json";
-      const ct = `${p.est_unlock_cost_usd != null ? `$${p.est_unlock_cost_usd}` : "?"} / ${p.est_unlock_days != null ? `${p.est_unlock_days}d` : "?"}`;
+      const ct = `${p.est_unlock_cost_usd != null ? fmtUsd(p.est_unlock_cost_usd) : "?"} / ${p.est_unlock_days != null ? `${p.est_unlock_days}d` : "?"}`;
       const chIds = Array.isArray(p.violated_c_hard_ids) ? p.violated_c_hard_ids : Array.isArray(p.relaxed_c_hard_ids) ? p.relaxed_c_hard_ids : [];
       const chStr = p.requires_c_hard_relaxation ? `Yes (${chIds.join(", ") || "Gate L3-A"})` : "No";
       lines.push(

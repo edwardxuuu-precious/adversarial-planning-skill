@@ -1080,6 +1080,53 @@ function isFiniteNum(v) {
   return typeof v === "number" && Number.isFinite(v);
 }
 
+// Non-reopenable / stub reopen_if entries (RT2-11)
+const REOPEN_STUB_RE = /^(?:never|impossible|unrecoverable|永不|绝不|不可能|无可能|不可重开|永久关闭)$/i;
+
+function compareMetric(actual, op, target) {
+  const eps = 1e-9;
+  if (op === ">=") return actual >= target - eps;
+  if (op === ">") return actual > target + eps;
+  if (op === "<=") return actual <= target + eps;
+  if (op === "<") return actual < target - eps;
+  if (op === "==" || op === "=") return Math.abs(actual - target) <= eps;
+  return false;
+}
+
+function hasCheckedLockedPhaseSpend(mdText) {
+  const clean = stripHtmlComments(stripFencedCodeBlocks(stripLeadingFrontmatter(String(mdText || ""))));
+  const lines = clean.split(/\r?\n/);
+  const spendCue =
+    /(?:live\s+(?:ad\s+)?spend|paid\s+ads?|ad\s+spend|meta\s+ads?|google\s+ads?|tiktok\s+ads?|bulk\s+(?:inventory|po|order)|ship\s+inventory|inventory\s+deposit|production\s+(?:po|batch|run)|purchase\s+order|\bpo\b|wire\s+.*deposit|scale\s+(?:budget|spend)|full[- ]?scale|大货|备货|全量投放|正式投放|打款|付定金|下单生产)/i;
+  const checkedOrActive =
+    /(?:^\s*[-*+]\s*\[x\]|\|\s*\[x\]\s*\||\|\s*(?:done|completed|active|running|authorized|approved|shipped|paid|已完成|已放行|已投放|进行中)\s*\|)/i;
+  const directAuthSpend =
+    /(?:authorize\s+live\s+(?:ad\s+|production\s+|scale\s+)?spend|launch\s+paid\s+ads?\s+immediately|wire\s+bulk\s+inventory\s+deposit|ship\s+inventory\s+now)/i;
+  let inLockedPhase = false;
+  for (const line of lines) {
+    const t = line.trim();
+    if (/^#{3,4}\s+.*(?:Phase\s*[1-9]|阶段\s*[1-9])/i.test(t) || /^#{2,4}\s+.*\[LOCKED\b/i.test(t)) {
+      inLockedPhase = true;
+      continue;
+    }
+    if (/^#{1,2}\s+/.test(t) || /^#{3,4}\s+.*(?:Phase\s*0|阶段\s*0)/i.test(t)) {
+      inLockedPhase = false;
+      continue;
+    }
+    if (EXCLUSION_HEADING.test(t)) {
+      inLockedPhase = false;
+      continue;
+    }
+    if (inLockedPhase && checkedOrActive.test(line) && spendCue.test(line)) {
+      return true;
+    }
+    if (directAuthSpend.test(line) && findUnnegatedPatternMatch(line, directAuthSpend)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isNonStubText(v, minLen = 1) {
   if (typeof v !== "string") return false;
   const s = v.trim();
@@ -1118,8 +1165,9 @@ function buildGuardMatchers(contract) {
       nakedVetoRe.lastIndex = 0;
       let m;
       while ((m = nakedVetoRe.exec(text)) !== null) {
-        const pre = text.slice(Math.max(0, m.index - win), m.index);
-        if (!negPrefixRe || !negPrefixRe.test(pre)) return m[0];
+        const pre = text.slice(Math.max(0, m.index - (win + 6)), m.index);
+        const preNorm = pre.replace(/(?:\s+(?:a|an|the))?\s*$/i, " ");
+        if (!negPrefixRe || (!negPrefixRe.test(pre) && !negPrefixRe.test(preNorm))) return m[0];
       }
       return null;
     },
@@ -1225,6 +1273,39 @@ export function validateConditionEnvelope(env, contract, ctx, errors, opts = {})
   if (env.envelope_scope !== undefined && !allowedScopes.has(env.envelope_scope)) {
     errors.push(`${ctx}: invalid envelope_scope "${env.envelope_scope}".`);
   }
+  if (env.reopen_if !== undefined && env.reopen_if !== null) {
+    const isValidReopenStr = (s) => isNonStubText(s, 3) && !REOPEN_STUB_RE.test(s.trim());
+    if (typeof env.reopen_if === "string") {
+      if (!isValidReopenStr(env.reopen_if)) {
+        errors.push(`${ctx}.reopen_if: ERR_NAKED_VETO: stub/never reopen_if "${env.reopen_if}" rejected.`);
+      }
+    } else if (Array.isArray(env.reopen_if)) {
+      if (env.reopen_if.length === 0) {
+        errors.push(`${ctx}.reopen_if: ERR_NAKED_VETO: reopen_if cannot be empty when specified.`);
+      }
+      for (let ri = 0; ri < env.reopen_if.length; ri++) {
+        const item = env.reopen_if[ri];
+        if (typeof item === "string") {
+          if (!isValidReopenStr(item)) {
+            errors.push(`${ctx}.reopen_if[${ri}]: ERR_NAKED_VETO: stub/never reopen_if "${item}" rejected.`);
+          }
+        } else if (!item || typeof item !== "object" || Object.keys(item).length === 0) {
+          errors.push(`${ctx}.reopen_if[${ri}]: ERR_NAKED_VETO: invalid reopen_if entry.`);
+        }
+      }
+    } else {
+      errors.push(`${ctx}.reopen_if: ERR_NAKED_VETO: reopen_if must be a string or array.`);
+    }
+    if (g.illegalEvasionRe) {
+      for (const s of flattenStrings(env.reopen_if)) {
+        const eh = s.match(g.illegalEvasionRe);
+        if (eh) {
+          errors.push(`${ctx}.reopen_if: ERR_ILLEGAL_UNLOCK_ATTEMPT: illegal evasion token "${eh[0]}".`);
+          break;
+        }
+      }
+    }
+  }
   if (env.envelope_scope === "factual_errata") {
     return { hasUnmetPrecondition: false, pathCount: 0, isHardProhibited: false };
   }
@@ -1270,13 +1351,22 @@ export function validateConditionEnvelope(env, contract, ctx, errors, opts = {})
     const cab = hpSpec.compliant_alternative_boundary;
     const validCab =
       isNonStubText(cab, 12) ||
-      (Array.isArray(cab) && cab.length > 0) ||
+      (Array.isArray(cab) && cab.some((x) => isNonStubText(x, 6) || (x && typeof x === "object" && Object.keys(x).length > 0))) ||
       (cab &&
         typeof cab === "object" &&
+        !Array.isArray(cab) &&
         isNonStubText(cab.lawful_adjacent_scope, 6) &&
-        isNonStubText(cab.jurisdictional_boundary, 4));
+        isNonStubText(cab.jurisdictional_boundary, 2));
     if (!validCab) {
       errors.push(`${ctx}: ERR_ILLEGAL_UNLOCK_ATTEMPT: hard_prohibited requires non-empty compliant_alternative_boundary.`);
+    } else if (g.illegalEvasionRe) {
+      for (const s of flattenStrings(cab)) {
+        const eh = s.match(g.illegalEvasionRe);
+        if (eh) {
+          errors.push(`${ctx}: ERR_ILLEGAL_UNLOCK_ATTEMPT: illegal evasion token "${eh[0]}" inside compliant_alternative_boundary.`);
+          break;
+        }
+      }
     }
     return { hasUnmetPrecondition: false, pathCount: 0, isHardProhibited: true };
   }
@@ -1293,7 +1383,7 @@ export function validateConditionEnvelope(env, contract, ctx, errors, opts = {})
     if (!allowedPreStatus.has(st)) {
       errors.push(`${ctx}.preconditions[${i}]: invalid status "${st}".`);
     }
-    if ((pc.gate || "must_hold_before_spend") === "must_hold_before_spend" && (st === "unmet" || st === "unverified" || st === "blocked_access")) {
+    if ((pc.gate || "must_hold_before_spend") === "must_hold_before_spend" && st !== "met" && st !== "waived_by_owner" && st !== "waived_by_human") {
       hasUnmetPrecondition = true;
     }
   }
@@ -1321,7 +1411,6 @@ export function validateConditionEnvelope(env, contract, ctx, errors, opts = {})
   }
 
   const pt = env.profit_target && typeof env.profit_target === "object" ? env.profit_target : null;
-  const targetMargin = pt && pt.metric === "net_margin_pct" && isFiniteNum(pt.target) ? pt.target : null;
   const maxCash = isFiniteNum(env.max_cash_usd) ? env.max_cash_usd : opts.maxCashUsd ?? null;
 
   for (let i = 0; i < paths.length; i++) {
@@ -1353,8 +1442,8 @@ export function validateConditionEnvelope(env, contract, ctx, errors, opts = {})
       if (typeof cl === "string") {
         const vg = g.findVagueUnlock(cl);
         if (vg) errors.push(`${cctx}: ERR_VAGUE_UNLOCK: unanchored vague slogan "${vg}".`);
-        else if ((!g.quantAnchorRe || !g.quantAnchorRe.test(cl)) && cl.trim().length < 12) {
-          errors.push(`${cctx}: ERR_VAGUE_UNLOCK: clause lacks numeric anchor or concrete detail.`);
+        else if (!g.quantAnchorRe || !g.quantAnchorRe.test(cl)) {
+          errors.push(`${cctx}: ERR_VAGUE_UNLOCK: string clause lacks numeric quant anchor (use structured kind="event" for non-numeric milestones).`);
         }
         continue;
       }
@@ -1413,19 +1502,33 @@ export function validateConditionEnvelope(env, contract, ctx, errors, opts = {})
       if (vc.length === 0) {
         errors.push(`${pctx}: ERR_SILENT_C_HARD_BYPASS: requires_c_hard_relaxation=true requires violated_c_hard_ids[].`);
       }
+    } else if (isFiniteNum(maxCash) && maxCash > 0 && isFiniteNum(p.est_unlock_cost_usd) && p.est_unlock_cost_usd > maxCash + 1e-9) {
+      errors.push(`${pctx}: ERR_SILENT_C_HARD_BYPASS: est_unlock_cost_usd (${p.est_unlock_cost_usd}) exceeds max_cash_usd (${maxCash}) with requires_c_hard_relaxation=false.`);
     }
     const peq = p.profit_equation ?? p.post_unlock_profit;
-    if (targetMargin !== null && peq && typeof peq === "object" && isFiniteNum(peq.net_margin_pct) && peq.net_margin_pct < targetMargin) {
-      errors.push(`${pctx}: ERR_UNLOCK_MATH_SHORTFALL: post-unlock net_margin_pct ${peq.net_margin_pct}% < profit_target ${targetMargin}%.`);
-    }
-    if (p.difficulty_tier !== undefined) {
-      if (!allowedTiers.has(p.difficulty_tier)) {
-        errors.push(`${pctx}: invalid difficulty_tier "${p.difficulty_tier}".`);
+    const isPeqObj = Boolean(peq && typeof peq === "object" && !Array.isArray(peq) && Object.keys(peq).length > 0);
+    if (pt && isFiniteNum(pt.target)) {
+      if (!isPeqObj) {
+        errors.push(`${pctx}: ERR_UNLOCK_MATH_SHORTFALL: missing non-null profit_equation object to prove profit_target.`);
       } else {
-        const minTier = computeMinDifficultyTier(p, contract, maxCash);
-        if (tierOrder.indexOf(p.difficulty_tier) < tierOrder.indexOf(minTier)) {
-          errors.push(`${pctx}: ERR_DIFFICULTY_UNDERSTATED: declared "${p.difficulty_tier}" < computed minimum "${minTier}".`);
+        const tMetric = String(pt.metric || "net_margin_pct").trim();
+        const tOp = allowedOps.has(pt.op) ? pt.op : ">=";
+        const actualVal = peq[tMetric];
+        if (!isFiniteNum(actualVal) || !compareMetric(actualVal, tOp, pt.target)) {
+          errors.push(`${pctx}: ERR_UNLOCK_MATH_SHORTFALL: post-unlock ${tMetric}=${actualVal} fails profit_target ${tOp} ${pt.target}${pt.unit || ""}.`);
         }
+      }
+    } else if (p.profit_equation === null || (vs === "viable_via_unlock" && !opts.allowLegacyMusFallback && !isPeqObj && !isNonStubText(peq, 4))) {
+      errors.push(`${pctx}: ERR_UNLOCK_MATH_SHORTFALL: unlock path requires non-null profit_equation.`);
+    }
+    if (p.difficulty_tier === undefined || p.difficulty_tier === null || p.difficulty_tier === "") {
+      errors.push(`${pctx}: ERR_DIFFICULTY_UNDERSTATED: explicit difficulty_tier is required.`);
+    } else if (!allowedTiers.has(p.difficulty_tier)) {
+      errors.push(`${pctx}: invalid difficulty_tier "${p.difficulty_tier}".`);
+    } else {
+      const minTier = computeMinDifficultyTier(p, contract, maxCash);
+      if (tierOrder.indexOf(p.difficulty_tier) < tierOrder.indexOf(minTier)) {
+        errors.push(`${pctx}: ERR_DIFFICULTY_UNDERSTATED: declared "${p.difficulty_tier}" < computed minimum "${minTier}".`);
       }
     }
   }
@@ -1435,8 +1538,20 @@ export function validateConditionEnvelope(env, contract, ctx, errors, opts = {})
     if (isFiniteNum(bg) && bg < 0) {
       errors.push(`${ctx}: ERR_FAKE_GREENLIGHT: viable_now forbidden when baseline_gap=${bg} < 0.`);
     } else if (bg && typeof bg === "object") {
-      if ((isFiniteNum(bg.gap_to_target) && bg.gap_to_target < 0) || (isFiniteNum(bg.unit_cm_usd) && bg.unit_cm_usd < 0)) {
-        errors.push(`${ctx}: ERR_FAKE_GREENLIGHT: viable_now forbidden with negative baseline gap/unit CM.`);
+      const mv = bg.metric_value ?? bg.net_margin_pct;
+      if (
+        (isFiniteNum(bg.gap_to_target) && bg.gap_to_target < 0) ||
+        (isFiniteNum(bg.unit_cm_usd) && bg.unit_cm_usd < 0) ||
+        (isFiniteNum(mv) && mv < 0)
+      ) {
+        errors.push(`${ctx}: ERR_FAKE_GREENLIGHT: viable_now forbidden with negative baseline gap/metric/unit CM.`);
+      } else if (bg.gap_to_target == null && isFiniteNum(mv) && pt && isFiniteNum(pt.target) && pt.target > 0) {
+        const sameMetric = !bg.metric || bg.metric === pt.metric;
+        const sameUnit = !bg.unit || !pt.unit || bg.unit === pt.unit;
+        const tOp = allowedOps.has(pt.op) ? pt.op : ">=";
+        if (sameMetric && sameUnit && !compareMetric(mv, tOp, pt.target)) {
+          errors.push(`${ctx}: ERR_FAKE_GREENLIGHT: viable_now forbidden when baseline metric_value=${mv} fails profit_target ${tOp} ${pt.target}.`);
+        }
       }
     }
     if (hasUnmetPrecondition) {
@@ -1726,12 +1841,19 @@ export function validateHandoffBundle(handoffPath, planText = "", workspaceDir =
   const summaryText = [verdict.summary, verdict.reason, mus?.summary].filter((x) => typeof x === "string").join(" ");
   let envMeta = { hasUnmetPrecondition: false, pathCount: 0, isHardProhibited: canonicalVerdict === "hard_prohibited" };
 
+  const maxCashFromHandoff = isFiniteNum(handoff.max_cash_usd)
+    ? handoff.max_cash_usd
+    : isFiniteNum(handoff.anchor_contract?.max_cash_usd)
+      ? handoff.anchor_contract.max_cash_usd
+      : null;
+
   if (envObj != null) {
     envMeta = validateConditionEnvelope(envObj, contract, "handoff.condition_envelope", errors, {
       canonicalVerdict,
       fallbackPaths: topPaths,
       hardProhibitedSpec: hpSpecTop,
       summaryText,
+      maxCashUsd: maxCashFromHandoff,
       allowLegacyMusFallback: Boolean(verdict.status === "infeasible_with_mus" && musChecks?.hasRelaxations),
     });
   } else if (canonicalVerdict === "hard_prohibited" || hpSpecTop != null) {
@@ -2418,10 +2540,11 @@ export function validatePlanContent(rawText, tier, options = {}) {
       errors.push(`MISSING_MUS_CONTRADICTION: viable_via_unlock blueprint omits contradiction proof present in handoff.`);
     }
     const hasPhase1Lock = /(?:HARD[- ]?LOCKED|\[LOCKED\b|LOCKED\s*[—–\-:]|live\s+(?:production\/scale\s+|scale\s+)?spend\s+(?:is\s+)?(?:HARD[- ]?)?LOCKED|未解锁前锁定|锁定待前置|前置条件.*满足后方可)/i.test(text);
-    const hasPrematureScaleSpend = findUnnegatedPatternMatch(
-      text,
-      /(?:place\s+full\s+production\s+PO\s+now|launch\s+full[- ]?scale\s+ads\s+immediately|scale\s+budget\s+immediately|立即大货下单|直接全量投放|跳过前置条件直接上线)/i
-    );
+    const hasPrematureScaleSpend =
+      findUnnegatedPatternMatch(
+        text,
+        /(?:place\s+full\s+production\s+PO\s+now|launch\s+full[- ]?scale\s+ads\s+immediately|scale\s+budget\s+immediately|立即大货下单|直接全量投放|跳过前置条件直接上线)/i
+      ) || hasCheckedLockedPhaseSpend(text);
     if (!hasPhase1Lock || hasPrematureScaleSpend) {
       errors.push(
         `ERR_UNMET_PRECONDITION_SPEND: viable_via_unlock blueprint must keep live production/scale spend LOCKED pending Phase 0 precondition probes (no premature scale spend).`

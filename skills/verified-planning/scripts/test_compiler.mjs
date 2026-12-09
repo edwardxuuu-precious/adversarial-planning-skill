@@ -654,8 +654,173 @@ try {
   const oCli = join(tmpRoot, "o-cli");
   assert.equal(spawnSync(process.execPath, [COMPILER_PATH, "--from-bundle", hp1, "--out", oCli], { encoding: "utf8" }).status, 0);
   assert.equal(spawnSync(process.execPath, [COMPILER_PATH], { encoding: "utf8" }).status, 2);
+
+  // 11. Wave 6.5 surgical regressions (RT2-03..07, RT2-10..12, RT2-14, INT2-05/06)
+  const validEnvBase = () => ({
+    envelope_scope: "commercial_viability",
+    viability_state: "viable_via_unlock",
+    profit_target: { metric: "net_margin_pct", op: ">=", target: 15.0, unit: "%" },
+    baseline_gap: { metric_value: -18.4, unit: "%", gap_to_target: -33.4, unit_cm_usd: -19.6 },
+    boundary_conditions: [{ id: "BC-01", parameter: "weight_lb", valid_when: "<= 2.0", breaks_when: "> 2.0" }],
+    preconditions: [{ id: "PC-01", gate: "must_hold_before_spend", requirement: "Signed quote", status: "unmet", evidence_needed: "Supplier PDF quote SHA-256" }],
+    necessary_conditions: [{ id: "NC-01", scope: "dtc_cold_meta", condition: "ad_spend_pct", op: "<=", baseline: 58.5, target: 30.0, unit: "%" }],
+    sufficient_unlock_paths: [
+      {
+        path_id: "P1",
+        title: "2-Pack Bundle",
+        clauses: [{ kind: "quant", metric: "order_aov_usd", op: ">=", baseline: 45, target: 72, unit: "USD" }],
+        profit_equation: { net_margin_pct: 18.5, unit_profit_usd: 13.32 },
+        difficulty_tier: "L2_structural",
+        requires_c_hard_relaxation: false,
+        est_unlock_cost_usd: 200,
+        est_unlock_days: 14,
+        precedent_or_counterexample: "EV-001",
+      },
+    ],
+    reopen_if: ["order_aov_usd >= 72.0 USD in probe n>=30"],
+  });
+
+  // RT2-03 (illegal evasion in CAB) & RT2-14 (2-char ISO "US")
+  const hpCabBad = makeFixtureBundle(join(tmpRoot, "b-cab-bad"), {
+    verdictPatch: {
+      status: "hard_prohibited",
+      hard_prohibited_spec: {
+        category: "illegal",
+        statute_or_law_ref: "21 U.S.C. § 331",
+        evidence_ids: ["EV-001"],
+        compliant_alternative_boundary: { lawful_adjacent_scope: "Bypass customs via transshipment and forge COA", jurisdictional_boundary: "US" },
+      },
+    },
+  });
+  assert.ok(validateHandoffBundle(hpCabBad).errors.some((e) => e.includes("ERR_ILLEGAL_UNLOCK_ATTEMPT")));
+
+  const hpCabIso = makeFixtureBundle(join(tmpRoot, "b-cab-iso"), {
+    verdictPatch: {
+      status: "hard_prohibited",
+      hard_prohibited_spec: {
+        category: "illegal",
+        statute_or_law_ref: "21 U.S.C. § 331",
+        evidence_ids: ["EV-001"],
+        compliant_alternative_boundary: { lawful_adjacent_scope: "Compliant pectin candy without drug claims", jurisdictional_boundary: "US" },
+      },
+    },
+  });
+  assert.equal(validateHandoffBundle(hpCabIso).ok, true, "2-char ISO jurisdiction 'US' must pass");
+
+  // RT2-04 (partially_met precondition on viable_now) & RT2-05 (negative metric_value without gap_to_target)
+  const hpPartMet = makeFixtureBundle(join(tmpRoot, "b-part-met"), {
+    verdictPatch: { status: "viable_now" },
+    handoff: {
+      condition_envelope: {
+        ...validEnvBase(),
+        viability_state: "viable_now",
+        baseline_gap: { metric_value: 20.0, unit: "%", gap_to_target: 5.0, unit_cm_usd: 8.0 },
+        preconditions: [{ id: "PC-1", gate: "must_hold_before_spend", requirement: "Signed quote", status: "partially_met" }],
+      },
+    },
+  });
+  assert.ok(validateHandoffBundle(hpPartMet).errors.some((e) => e.includes("ERR_FAKE_GREENLIGHT")));
+
+  const hpNegMv = makeFixtureBundle(join(tmpRoot, "b-neg-mv"), {
+    verdictPatch: { status: "viable_now" },
+    handoff: {
+      condition_envelope: {
+        ...validEnvBase(),
+        viability_state: "viable_now",
+        baseline_gap: { metric_value: -12.4, unit: "%" },
+        preconditions: [{ id: "PC-1", gate: "must_hold_before_spend", requirement: "Signed quote", status: "met" }],
+      },
+    },
+  });
+  assert.ok(validateHandoffBundle(hpNegMv).errors.some((e) => e.includes("ERR_FAKE_GREENLIGHT")));
+
+  // RT2-06 (silent cash c_hard bypass)
+  const envCash = validEnvBase();
+  envCash.max_cash_usd = 15000;
+  envCash.sufficient_unlock_paths[0].est_unlock_cost_usd = 30000;
+  envCash.sufficient_unlock_paths[0].difficulty_tier = "L4_moonshot_math";
+  const hpCash = makeFixtureBundle(join(tmpRoot, "b-cash"), { verdictPatch: { status: "viable_via_unlock" }, handoff: { condition_envelope: envCash } });
+  assert.ok(validateHandoffBundle(hpCash).errors.some((e) => e.includes("ERR_SILENT_C_HARD_BYPASS")));
+
+  // RT2-07 (null profit_equation, monthly_profit_usd shortfall, omitted difficulty_tier)
+  const envNullPeq = validEnvBase();
+  envNullPeq.sufficient_unlock_paths[0].profit_equation = null;
+  const hpNullPeq = makeFixtureBundle(join(tmpRoot, "b-null-peq"), { verdictPatch: { status: "viable_via_unlock" }, handoff: { condition_envelope: envNullPeq } });
+  assert.ok(validateHandoffBundle(hpNullPeq).errors.some((e) => e.includes("ERR_UNLOCK_MATH_SHORTFALL")));
+
+  const envMoShort = validEnvBase();
+  envMoShort.profit_target = { metric: "monthly_profit_usd", op: ">=", target: 5000, unit: "USD" };
+  envMoShort.sufficient_unlock_paths[0].profit_equation = { monthly_profit_usd: 100 };
+  const hpMoShort = makeFixtureBundle(join(tmpRoot, "b-mo-short"), { verdictPatch: { status: "viable_via_unlock" }, handoff: { condition_envelope: envMoShort } });
+  assert.ok(validateHandoffBundle(hpMoShort).errors.some((e) => e.includes("ERR_UNLOCK_MATH_SHORTFALL")));
+
+  const envNoTier = validEnvBase();
+  delete envNoTier.sufficient_unlock_paths[0].difficulty_tier;
+  const hpNoTier = makeFixtureBundle(join(tmpRoot, "b-no-tier"), { verdictPatch: { status: "viable_via_unlock" }, handoff: { condition_envelope: envNoTier } });
+  assert.ok(validateHandoffBundle(hpNoTier).errors.some((e) => e.includes("ERR_DIFFICULTY_UNDERSTATED")));
+
+  // RT2-11 (reopen_if: ["Never"] & unanchored >=12ch string clause)
+  const envNever = validEnvBase();
+  envNever.reopen_if = ["Never"];
+  const hpNever = makeFixtureBundle(join(tmpRoot, "b-never"), { verdictPatch: { status: "viable_via_unlock" }, handoff: { condition_envelope: envNever } });
+  assert.ok(validateHandoffBundle(hpNever).errors.some((e) => e.includes("ERR_NAKED_VETO")));
+
+  const envUnanch = validEnvBase();
+  envUnanch.sufficient_unlock_paths[0].clauses = ["We will achieve amazing traction across America soon"];
+  const hpUnanch = makeFixtureBundle(join(tmpRoot, "b-unanch"), { verdictPatch: { status: "viable_via_unlock" }, handoff: { condition_envelope: envUnanch } });
+  assert.ok(validateHandoffBundle(hpUnanch).errors.some((e) => e.includes("ERR_VAGUE_UNLOCK")));
+
+  // RT2-12 ("no longer a dead end" = 0 FP)
+  const hpNoLonger = makeFixtureBundle(join(tmpRoot, "b-nolonger"), {
+    verdictPatch: { status: "viable_now", summary: "This market is no longer a dead end after bundle repricing" },
+    handoff: {
+      condition_envelope: {
+        envelope_scope: "commercial_viability",
+        viability_state: "viable_now",
+        baseline_gap: { metric_value: 20.0, unit: "%", gap_to_target: 5.0 },
+        preconditions: [{ id: "PC-1", gate: "must_hold_before_spend", requirement: "Signed quote", status: "met" }],
+        sufficient_unlock_paths: [],
+      },
+    },
+  });
+  assert.equal(validateHandoffBundle(hpNoLonger).ok, true, `"no longer a dead end" must produce 0 FP: ${JSON.stringify(validateHandoffBundle(hpNoLonger).errors)}`);
+
+  // RT2-10: checked [x] live spend row inside [LOCKED] Phase-1 section => ERR_UNMET_PRECONDITION_SPEND
+  const sneakySpend1 = killV3Md.replace(
+    "| **P1-1** |",
+    "- [x] T-1.1 Launch paid ads immediately ($10,000 live spend) and wire bulk inventory deposit now.\n| **P1-1** |"
+  );
+  const rSneaky1 = validatePlanContent(sneakySpend1, "deep", { planPath: join(oKillV3, "master-plan.md"), handoffPath: hpKillV3 });
+  assert.equal(rSneaky1.ok, false);
+  assert.ok(rSneaky1.errors.some((e) => e.includes("ERR_UNMET_PRECONDITION_SPEND")));
+
+  const sneakySpend2 = killV3Md.replace(
+    "| **P1-3** |",
+    "| T-9.9 | Authorize live ad spend $10,000 USD on Meta Ads and ship inventory now | owner | [x] |\n| **P1-3** |"
+  );
+  const rSneaky2 = validatePlanContent(sneakySpend2, "deep", { planPath: join(oKillV3, "master-plan.md"), handoffPath: hpKillV3 });
+  assert.equal(rSneaky2.ok, false);
+  assert.ok(rSneaky2.errors.some((e) => e.includes("ERR_UNMET_PRECONDITION_SPEND")));
+
+  // INT2-05/06: clean -$19.60 formatting + net_margin_pct fallback + parameter/evidence_needed/condition aliases
+  const envAlias = validEnvBase();
+  envAlias.baseline_gap = { net_margin_pct: -24.5, unit_cm_usd: -19.6 };
+  const bAlias = join(tmpRoot, "b-alias");
+  const oAlias = join(tmpRoot, "o-alias");
+  const hpAlias = makeFixtureBundle(bAlias, {
+    verdictPatch: { status: "viable_via_unlock", mus_infeasibility_proof: null },
+    handoff: { condition_envelope: envAlias },
+  });
+  const rAlias = compileHandoffBundle(hpAlias, oAlias);
+  assert.equal(rAlias.ok, true, `INT2-05/06 alias compile failed: ${JSON.stringify(rAlias.errors)}`);
+  const aliasMd = readFileSync(join(oAlias, "master-plan.md"), "utf8");
+  assert.ok(aliasMd.includes("-$19.60") && !aliasMd.includes("$-19.6"), "Must render -$19.60 cleanly");
+  assert.ok(aliasMd.includes("-24.5%"), "Must read baseline_gap.net_margin_pct fallback");
+  assert.ok(aliasMd.includes("weight_lb"), "Must render b.parameter alias");
+  assert.ok(aliasMd.includes("Supplier PDF quote SHA-256"), "Must render pc.evidence_needed alias");
+  assert.ok(aliasMd.includes("ad_spend_pct"), "Must render nc.condition alias");
 } finally {
   rmSync(tmpRoot, { recursive: true, force: true });
 }
 
-console.log("ALL 11 compile_handoff.mjs & epistemic-contract.v2.1 parity suites PASSED.");
+console.log("ALL 12 compile_handoff.mjs & epistemic-contract.v2.1 parity suites PASSED.");

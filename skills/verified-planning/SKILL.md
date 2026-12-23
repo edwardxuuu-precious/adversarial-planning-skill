@@ -16,7 +16,7 @@ Turn goals into verified SSOT frameworks, SOPs & rolling task lists, or surgical
 
 - **Trigger**: `scripts/hook.mjs` (`VERIFIED_PLANNING_HOOK=off`), `$verified-planning`, or implicit match.
 - **IN**: frameworks, roadmaps, SOPs, task lists, merging plans (**Mode 1**); conflicts / stale plans (**Mode 2**); cleared preconditions (**Mode 2B**).
-- **OUT**: discovery (`product-discovery-loop`), selection (`meta-dtc-selector`), lookups (`research`), bugfixes, sketches, exec loops, SEO 301 maps, tickets, lifestyle plans, translation.
+- **OUT**: discovery (`product-discovery-loop`), selection (`meta-dtc-selector`), 0→1 exec (`bootstrap-zero-to-one`), lookups (`research`), bugfixes, sketches, exec loops, SEO 301 maps, tickets, lifestyle plans, translation.
 - **Compiler (`--from-bundle`)**: `execution_handoff.v1.json` (zero SQLite, v2.1) → `master-plan.md`, `execution-kit.md`, `unit-econ-receipt.json` (`viable_via_unlock` → `Conditional — Unlock Required`; `Terminated` only for `hard_prohibited`/`retired_by_human`). Ref: [bundle-compiler.md](references/bundle-compiler.md). Examples: [examples-and-antipatterns.md](references/examples-and-antipatterns.md).
 
 ## 2. Tiers
